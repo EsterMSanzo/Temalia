@@ -1,0 +1,6 @@
+{
+  "name": "Ester App",
+  "description": "Herramienta de análisis cualitativo asistido por IA para entrevistas periodísticas e investigaciones.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["AI Analysis", "Document Processing", "Data Visualization"]
+}
