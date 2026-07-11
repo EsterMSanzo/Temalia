@@ -4,9 +4,10 @@ import { motion, AnimatePresence } from 'motion/react';
 
 interface InterviewUploadProps {
   onUploadSuccess: (interview: any) => void;
+  currentProjectId?: string;
 }
 
-export default function InterviewUpload({ onUploadSuccess }: InterviewUploadProps) {
+export default function InterviewUpload({ onUploadSuccess, currentProjectId = 'default' }: InterviewUploadProps) {
   const [isDragging, setIsDragging] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -14,8 +15,15 @@ export default function InterviewUpload({ onUploadSuccess }: InterviewUploadProp
     name: '',
     source: '',
     country: '',
-    date: new Date().toISOString().split('T')[0]
+    date: new Date().toISOString().split('T')[0].replace(/-/g, '/'),
+    cargo: '',
+    medio: '',
+    linea_editorial: '',
+    idioma_original: 'Español',
+    sexo: ''
   });
+
+  const [error, setError] = useState<string | null>(null);
 
   const handleDrag = useCallback((e: React.DragEvent) => {
     e.preventDefault();
@@ -28,12 +36,14 @@ export default function InterviewUpload({ onUploadSuccess }: InterviewUploadProp
     e.preventDefault();
     e.stopPropagation();
     setIsDragging(false);
+    setError(null);
     if (e.dataTransfer.files && e.dataTransfer.files[0]) {
       setFile(e.dataTransfer.files[0]);
     }
   }, []);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    setError(null);
     if (e.target.files && e.target.files[0]) {
       setFile(e.target.files[0]);
     }
@@ -42,25 +52,56 @@ export default function InterviewUpload({ onUploadSuccess }: InterviewUploadProp
   const handleUpload = async () => {
     if (!file) return;
     setUploading(true);
+    setError(null);
     
     const formData = new FormData();
     formData.append('file', file);
+    formData.append('project_id', currentProjectId);
     formData.append('name', metadata.name || file.name);
     formData.append('source', metadata.source);
     formData.append('country', metadata.country);
     formData.append('date', metadata.date);
+    formData.append('cargo', metadata.cargo);
+    formData.append('medio', metadata.medio || metadata.source);
+    formData.append('linea_editorial', metadata.linea_editorial);
+    formData.append('idioma_original', metadata.idioma_original);
+    formData.append('sexo', metadata.sexo);
 
     try {
       const response = await fetch('/api/upload', {
         method: 'POST',
+        headers: {
+          'x-project-id': currentProjectId
+        },
         body: formData,
       });
-      const data = await response.json();
+
+      const contentType = response.headers.get("content-type");
+      let data;
+      
+      if (contentType && contentType.includes("application/json")) {
+        data = await response.json();
+      } else {
+        const text = await response.text();
+        console.error("Unexpected non-JSON response:", text);
+        // Sometimes proxies or Vite fallback to HTML with a 2xx or 4/5xx status
+        throw new Error(
+          !response.ok 
+            ? `Server error: ${response.status} ${response.statusText}`
+            : "Error: El servidor devolvió una respuesta inesperada. Revisa la conexión o el tamaño del archivo."
+        );
+      }
+
+      if (!response.ok) {
+        throw new Error(data.error || `Server error: ${response.status} ${response.statusText}`);
+      }
+
       onUploadSuccess(data);
       setFile(null);
-      setMetadata({ name: '', source: '', country: '', date: new Date().toISOString().split('T')[0] });
-    } catch (error) {
-      console.error('Upload failed:', error);
+      setMetadata({ name: '', source: '', country: '', date: new Date().toISOString().split('T')[0].replace(/-/g, '/'), cargo: '', medio: '', linea_editorial: '', idioma_original: 'Español', sexo: '' });
+    } catch (err: any) {
+      console.error('Upload failed:', err);
+      setError(err.message || 'Error al cargar el archivo. Inténtalo de nuevo.');
     } finally {
       setUploading(false);
     }
@@ -99,15 +140,65 @@ export default function InterviewUpload({ onUploadSuccess }: InterviewUploadProp
                 />
               </div>
 
-              <div>
-                <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1.5 block">Medio / Agencia</label>
-                <input
-                  type="text"
-                  value={metadata.source}
-                  onChange={e => setMetadata({ ...metadata, source: e.target.value })}
-                  placeholder="Ej. Corriere della Sera"
-                  className="w-full px-4 py-2 bg-slate-50 border border-slate-200 rounded text-sm focus:ring-1 focus:ring-indigo-500 outline-none transition-all placeholder:text-slate-300"
-                />
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1.5 block">Medio / Agencia</label>
+                  <input
+                    type="text"
+                    value={metadata.source}
+                    onChange={e => setMetadata({ ...metadata, source: e.target.value })}
+                    placeholder="Ej. Corriere della Sera"
+                    className="w-full px-4 py-2 bg-slate-50 border border-slate-200 rounded text-sm focus:ring-1 focus:ring-indigo-500 outline-none transition-all placeholder:text-slate-300"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1.5 block">Línea Editorial</label>
+                  <input
+                    type="text"
+                    value={metadata.linea_editorial}
+                    onChange={e => setMetadata({ ...metadata, linea_editorial: e.target.value })}
+                    placeholder="Ej. Conservador, Progresista"
+                    className="w-full px-4 py-2 bg-slate-50 border border-slate-200 rounded text-sm focus:ring-1 focus:ring-indigo-500 outline-none transition-all placeholder:text-slate-300"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-4">
+                <div>
+                  <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1.5 block">Cargo del Entrevistado</label>
+                  <input
+                    type="text"
+                    value={metadata.cargo}
+                    onChange={e => setMetadata({ ...metadata, cargo: e.target.value })}
+                    placeholder="Ej. Redactor"
+                    className="w-full px-4 py-2 bg-slate-50 border border-slate-200 rounded text-sm focus:ring-1 focus:ring-indigo-500 outline-none transition-all placeholder:text-slate-300"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1.5 block">Género</label>
+                  <select
+                    value={metadata.sexo}
+                    onChange={e => setMetadata({ ...metadata, sexo: e.target.value })}
+                    className="w-full px-4 py-2 bg-slate-50 border border-slate-200 rounded text-sm focus:ring-1 focus:ring-indigo-500 outline-none transition-all"
+                  >
+                    <option value="">Seleccionar</option>
+                    <option value="Hombre">Hombre</option>
+                    <option value="Mujer">Mujer</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1.5 block">Idioma</label>
+                  <select
+                    value={metadata.idioma_original}
+                    onChange={e => setMetadata({ ...metadata, idioma_original: e.target.value })}
+                    className="w-full px-4 py-2 bg-slate-50 border border-slate-200 rounded text-sm focus:ring-1 focus:ring-indigo-500 outline-none transition-all"
+                  >
+                    <option value="Español">Español</option>
+                    <option value="Inglés">Inglés</option>
+                    <option value="Italiano">Italiano</option>
+                    <option value="Portugués">Portugués</option>
+                  </select>
+                </div>
               </div>
 
               <div className="grid grid-cols-2 gap-4">
@@ -124,7 +215,8 @@ export default function InterviewUpload({ onUploadSuccess }: InterviewUploadProp
                 <div>
                   <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1.5 block">Fecha de Origen</label>
                   <input
-                    type="date"
+                    type="text"
+                    placeholder="aaaa/mm/dd"
                     value={metadata.date}
                     onChange={e => setMetadata({ ...metadata, date: e.target.value })}
                     className="w-full px-4 py-2 bg-slate-50 border border-slate-200 rounded text-sm focus:ring-1 focus:ring-indigo-500 outline-none transition-all"
@@ -172,6 +264,13 @@ export default function InterviewUpload({ onUploadSuccess }: InterviewUploadProp
                   </div>
                 </div>
                 
+                {error && (
+                  <div className="bg-red-50 border border-red-100 p-3 rounded flex items-center gap-2">
+                    <div className="w-1.5 h-1.5 rounded-full bg-red-500" />
+                    <p className="text-[10px] text-red-600 font-bold uppercase tracking-tight">{error}</p>
+                  </div>
+                )}
+
                 <button
                   onClick={handleUpload}
                   disabled={uploading}

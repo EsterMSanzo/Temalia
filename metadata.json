@@ -1,6 +1,6 @@
 {
-  "name": "Ester App",
-  "description": "Herramienta de análisis cualitativo asistido por IA para entrevistas periodísticas e investigaciones.",
+  "name": "SIAQ-AI",
+  "description": "Plataforma avanzada de análisis cualitativo de entrevistas asistida por Inteligencia Artificial, diseñada para la investigación académica y tesis doctorales.",
   "requestFramePermissions": [],
-  "majorCapabilities": ["AI Analysis", "Document Processing", "Data Visualization"]
+  "majorCapabilities": ["AI Analysis", "Document Processing", "Data Visualization", "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

@@ -26,12 +26,19 @@ import {
 import { chatAboutInterview } from '../services/geminiService';
 import html2canvas from 'html2canvas';
 import { jsPDF } from 'jspdf';
+import ThemeQuotesViewer from './ThemeQuotesViewer';
 
 interface AnalysisViewProps {
   interview: Interview;
   onBack: () => void;
 }
 
+/**
+ * AnalysisView Component
+ * Displays the detailed AI-generated analysis of an interview.
+ * Provides views for transcription, extracted themes, quotes, and a chat interface
+ * to query the document using Gemini.
+ */
 export default function AnalysisView({ interview, onBack }: AnalysisViewProps) {
   const [chatMessages, setChatMessages] = useState<{ role: 'user' | 'model', content: string }[]>([]);
   const [userInput, setUserInput] = useState('');
@@ -94,7 +101,7 @@ export default function AnalysisView({ interview, onBack }: AnalysisViewProps) {
         logging: false,
         backgroundColor: '#f8fafc', // slate-50
         ignoreElements: (el) => el.classList.contains('no-export')
-      });
+      } as any);
       
       const imgData = canvas.toDataURL('image/png');
       const pdf = new jsPDF({
@@ -132,18 +139,6 @@ export default function AnalysisView({ interview, onBack }: AnalysisViewProps) {
 
   const analysis = interview.analysis;
   if (!analysis) return null;
-
-  // Normalizar relevancia para que sume 100%
-  const totalRelevance = analysis.themes.reduce((sum, t) => sum + t.relevance, 0);
-  const themesNormalized = analysis.themes.map(t => ({
-    ...t,
-    normalizedRelevance: totalRelevance > 0 ? (t.relevance / totalRelevance) : (1 / analysis.themes.length)
-  }));
-
-  const themeChartData = themesNormalized.map(t => ({
-    name: t.name,
-    value: Math.round(t.normalizedRelevance * 100)
-  }));
 
   const sentimentColor = analysis.sentiment.score > 0 ? '#10b981' : analysis.sentiment.score < 0 ? '#ef4444' : '#64748b';
 
@@ -197,7 +192,9 @@ export default function AnalysisView({ interview, onBack }: AnalysisViewProps) {
              <MessageSquareQuote className="w-4 h-4" />
              {showChat ? 'Cerrar Revisor' : 'Consultar con Ester'}
            </button>
-           <span className="text-[10px] font-bold text-slate-400 uppercase ml-4">{new Date(interview.date).toLocaleDateString()}</span>
+           <span className="text-[10px] font-bold text-slate-400 uppercase ml-4">
+             {interview.date && interview.date.split('T')[0].split('-').reverse().join('/')}
+           </span>
         </div>
       </div>
 
@@ -292,38 +289,25 @@ export default function AnalysisView({ interview, onBack }: AnalysisViewProps) {
           <section className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
             <h3 className="text-xs font-bold text-slate-400 uppercase tracking-widest mb-6 flex items-center gap-2">
               <TrendingUp className="w-3.5 h-3.5 text-indigo-500" />
-              ESPECTRO TEMÁTICO
+              ANÁLISIS TEMÁTICO
             </h3>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-8 items-center">
-              <div className="h-56">
-                <ResponsiveContainer width="100%" height="100%">
-                  <RadarChart data={themeChartData}>
-                    <PolarGrid stroke="#f1f5f9" />
-                    <PolarAngleAxis dataKey="name" tick={{ fontSize: 9, fill: '#94a3b8', fontWeight: 'bold' }} />
-                    <Radar
-                      name="Relevancia"
-                      dataKey="value"
-                      stroke="#4f46e5"
-                      fill="#4f46e5"
-                      fillOpacity={0.15}
-                    />
-                    <Tooltip />
-                  </RadarChart>
-                </ResponsiveContainer>
-              </div>
-              <div className="space-y-3">
-                {themesNormalized.map((theme, i) => (
-                  <div key={i} className="p-3 bg-slate-50 rounded border border-slate-100">
-                    <div className="flex items-center justify-between mb-1">
-                      <span className="text-xs font-bold text-slate-800">{theme.name}</span>
-                      <span className="text-[10px] font-black text-indigo-600">
-                        {Math.round(theme.normalizedRelevance * 100)}%
-                      </span>
-                    </div>
-                    <p className="text-[10px] text-slate-500 line-clamp-2 leading-normal">{theme.explanation}</p>
+            <div className="grid grid-cols-1 gap-4">
+              <ThemeQuotesViewer analisisTematico={analysis.analisis_tematico || []} />
+              
+              {/* Fallback para visualización de antiguos temas */}
+              {!(analysis.analisis_tematico && analysis.analisis_tematico.length > 0) && (analysis as any).themes?.map((theme: any, i: number) => (
+                <div key={i} className="p-4 bg-slate-50 rounded border border-slate-100">
+                  <div className="mb-2">
+                    <span className="text-sm font-bold text-slate-800">{theme.name}</span>
                   </div>
-                ))}
-              </div>
+                  <p className="text-xs text-slate-500 mb-2">{theme.explanation}</p>
+                  <div className="space-y-2 mt-2 pl-3 border-l-2 border-indigo-200">
+                    {(theme.examples || []).map((cita: string, j: number) => (
+                      <p key={j} className="text-xs font-medium text-slate-600 italic">"{cita}"</p>
+                    ))}
+                  </div>
+                </div>
+              ))}
             </div>
           </section>
 

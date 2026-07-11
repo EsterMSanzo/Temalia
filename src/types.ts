@@ -16,11 +16,18 @@ export interface Quote {
   context: string;
 }
 
+export interface AnalisisTematico {
+  tema: string;
+  citas_textuales: string[];
+}
+
 export interface Analysis {
   transcription?: string;
-  language: 'es' | 'it';
+  language: 'es' | 'it' | 'en' | string;
+  originalLanguage?: string;
   summary: string;
-  themes: Theme[];
+  analisis_tematico: AnalisisTematico[];
+  emergentThemesDetected?: string[];
   sentiment: Sentiment;
   keywords: string[];
   topQuotes: Quote[];
@@ -50,6 +57,13 @@ export interface Interview {
   analysis?: Analysis;
   isAudio?: boolean;
   mimetype?: string;
+  cargo?: string;
+  medio?: string;
+  linea_editorial?: string;
+  idioma_original?: string;
+  pais?: string;
+  tipo_medio?: string;
+  sexo?: string;
 }
 
 export interface AppStats {
@@ -60,4 +74,20 @@ export interface AppStats {
     es: number;
     it: number;
   };
+  gender?: {
+    men: number;
+    women: number;
+  };
+  topThemes?: {
+    tema: string;
+    count: number;
+  }[];
+  countryDistribution?: {
+    name: string;
+    value: number;
+  }[];
+  mediaDistribution?: {
+    name: string;
+    value: number;
+  }[];
 }

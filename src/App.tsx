@@ -5,9 +5,16 @@ import InterviewUpload from './components/InterviewUpload';
 import InterviewList from './components/InterviewList';
 import AnalysisView from './components/AnalysisView';
 import Settings from './components/Settings';
+import Phase4Dashboard from './components/Phase4Dashboard';
+
 import { Interview, AppStats } from './types';
 import { analyzeInterview } from './services/geminiService';
 
+/**
+ * Main application component.
+ * Manages the top-level state including routing (activeSection),
+ * the list of interviews, selected interviews, and app statistics.
+ */
 export default function App() {
   const [activeSection, setActiveSection] = useState('dashboard');
   const [interviews, setInterviews] = useState<Interview[]>([]);
@@ -20,9 +27,42 @@ export default function App() {
     languages: { es: 0, it: 0 }
   });
 
+  // Estados de Multi-Proyecto
+  const [projects, setProjects] = useState<any[]>([]);
+  const [currentProjectId, setCurrentProjectId] = useState<string>(() => {
+    return localStorage.getItem('current_project_id') || 'default';
+  });
+
+  /**
+   * Fetches all projects from backend.
+   */
+  const fetchProjects = async () => {
+    try {
+      const response = await fetch('/api/projects');
+      if (!response.ok) throw new Error('Projects fetch failed');
+      const data = await response.json();
+      if (Array.isArray(data)) {
+        // Asegurarse de que exista el proyecto predeterminado
+        const hasDefault = data.some(p => p.id === 'default');
+        const list = hasDefault ? data : [
+          { id: 'default', name: 'Proyecto de Investigación Principal', description: 'Espacio de trabajo principal para las entrevistas cualitativas.' },
+          ...data
+        ];
+        setProjects(list);
+      }
+    } catch (e) {
+      console.error('Failed to fetch projects:', e);
+    }
+  };
+
+  /**
+   * Fetches the list of interviews from the backend.
+   */
   const fetchInterviews = async () => {
     try {
-      const response = await fetch('/api/interviews');
+      const response = await fetch(`/api/interviews?project_id=${currentProjectId}`, {
+        headers: { 'x-project-id': currentProjectId }
+      });
       if (!response.ok) throw new Error('Interviews fetch failed');
       const data = await response.json();
       if (Array.isArray(data)) {
@@ -33,9 +73,14 @@ export default function App() {
     }
   };
 
+  /**
+   * Fetches general statistics about the uploaded and analyzed interviews.
+   */
   const fetchStats = async () => {
     try {
-      const response = await fetch('/api/stats');
+      const response = await fetch(`/api/stats?project_id=${currentProjectId}`, {
+        headers: { 'x-project-id': currentProjectId }
+      });
       if (!response.ok) throw new Error('Stats fetch failed');
       const data = await response.json();
       setStats(prev => ({ ...prev, ...data }));
@@ -45,34 +90,87 @@ export default function App() {
   };
 
   useEffect(() => {
-    fetchInterviews();
-    fetchStats();
+    fetchProjects();
   }, []);
 
+  useEffect(() => {
+    fetchInterviews();
+    fetchStats();
+    localStorage.setItem('current_project_id', currentProjectId);
+    setSelectedInterview(null);
+  }, [currentProjectId]);
+
+  const handleSelectProject = (projectId: string) => {
+    setCurrentProjectId(projectId);
+  };
+
+  const handleCreateProject = async (name: string, description: string) => {
+    try {
+      const res = await fetch('/api/projects', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, description })
+      });
+      if (res.ok) {
+        await fetchProjects();
+        const newProj = await res.json();
+        setCurrentProjectId(newProj.id);
+      }
+    } catch (err) {
+      console.error("Error creating project:", err);
+    }
+  };
+
+  const handleDeleteProject = async (projectId: string) => {
+    if (projectId === 'default') return;
+    try {
+      const res = await fetch(`/api/projects/${projectId}`, {
+        method: 'DELETE'
+      });
+      if (res.ok) {
+        setCurrentProjectId('default');
+        await fetchProjects();
+      }
+    } catch (err) {
+      console.error("Error deleting project:", err);
+    }
+  };
+
+  /**
+   * Callback fired when a new interview is successfully uploaded.
+   * Updates lists and navigates to the interviews section.
+   */
   const handleUploadSuccess = (newInterview: Interview) => {
     setInterviews(prev => [newInterview, ...prev]);
     fetchStats();
     setActiveSection('interviews');
   };
 
+  /**
+   * Orchestrates the Gemini-based analysis of an uploaded interview.
+   * @param id The interview database ID
+   */
   const handleAnalyze = async (id: string) => {
     setAnalyzingIds(prev => new Set(prev).add(id));
     try {
       const interview = interviews.find(i => i.id === id);
       if (!interview) return;
 
-      // 1. Fetch the file content from backend
-      const fileResponse = await fetch(`/api/interviews/${id}/file`);
-      if (!fileResponse.ok) throw new Error('Could not fetch file from server');
-      const fileBlob = await fileResponse.blob();
+      // 1. Fetch file/text content from backend or let the service do it
+      // The current geminiService internally calls `/api/interviews/${id}/text` 
+      // so we don't strictly need the file blob for analysis anymore, but we'll 
+      // pass undefined or the blob if required by `analyzeInterview`.
+      
+      // 2. Run Gemini analysis client-side (this sends data directly to Gemini)
+      const analysis = await analyzeInterview(interview);
 
-      // 2. Run Gemini analysis client-side
-      const analysis = await analyzeInterview(interview, fileBlob);
-
-      // 3. Send results back to backend to save
+      // 3. Send results back to backend to update the database
       const saveResponse = await fetch(`/api/interviews/${id}/analysis`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 
+          'Content-Type': 'application/json',
+          'x-project-id': currentProjectId
+        },
         body: JSON.stringify({ analysis }),
       });
 
@@ -91,6 +189,50 @@ export default function App() {
     }
   };
 
+  /**
+   * Deletes an interview and refreshes the application state.
+   */
+  const handleDelete = async (id: string) => {
+    try {
+      const response = await fetch(`/api/interviews/${id}`, { 
+        method: 'DELETE',
+        headers: { 'x-project-id': currentProjectId }
+      });
+      if (!response.ok) throw new Error('Failed to delete');
+      if (selectedInterview?.id === id) {
+        setSelectedInterview(null);
+        setActiveSection('interviews');
+      }
+      await fetchInterviews();
+      await fetchStats();
+    } catch (error) {
+      console.error('Delete failed:', error);
+    }
+  };
+
+  /**
+   * Updates an interview's metadata manually.
+   */
+  const handleEditMetadata = async (id: string, metadata: any) => {
+    try {
+      const response = await fetch(`/api/interviews/${id}/metadata`, {
+        method: 'PUT',
+        headers: { 
+          'Content-Type': 'application/json',
+          'x-project-id': currentProjectId
+        },
+        body: JSON.stringify(metadata),
+      });
+      if (!response.ok) throw new Error('Failed to update metadata');
+      await fetchInterviews();
+    } catch (error) {
+      console.error('Update metadata failed:', error);
+    }
+  };
+
+  /**
+   * Opens an analyzed interview for detailed viewing.
+   */
   const handleSelectInterview = (interview: Interview) => {
     if (interview.status === 'analyzed') {
       setSelectedInterview(interview);
@@ -98,6 +240,9 @@ export default function App() {
     }
   };
 
+  /**
+   * Renders the currently selected section of the application.
+   */
   const renderSection = () => {
     if (selectedInterview && activeSection === 'analysis') {
       return (
@@ -115,7 +260,7 @@ export default function App() {
       case 'dashboard':
         return <Dashboard stats={stats} />;
       case 'upload':
-        return <InterviewUpload onUploadSuccess={handleUploadSuccess} />;
+        return <InterviewUpload onUploadSuccess={handleUploadSuccess} currentProjectId={currentProjectId} />;
       case 'interviews':
         return (
           <InterviewList 
@@ -123,19 +268,16 @@ export default function App() {
             onAnalyze={handleAnalyze}
             onSelect={handleSelectInterview}
             analyzingIds={analyzingIds}
+            onDelete={handleDelete}
+            onEditMetadata={handleEditMetadata}
           />
         );
       case 'settings':
         return <Settings />;
       case 'analytics':
         return (
-          <div className="flex items-center justify-center py-24 text-center">
-            <div className="max-w-md">
-              <h3 className="text-2xl font-bold text-slate-800">Próximamente</h3>
-              <p className="text-slate-500 mt-4 leading-relaxed">
-                Estamos construyendo una sección de análisis comparativo profundo para identificar tendencias entre diferentes medios y países. 
-              </p>
-            </div>
+          <div className="h-full">
+            <Phase4Dashboard currentProjectId={currentProjectId} />
           </div>
         );
       default:
@@ -144,7 +286,15 @@ export default function App() {
   };
 
   return (
-    <Layout activeSection={activeSection} onSectionChange={setActiveSection}>
+    <Layout 
+      activeSection={activeSection} 
+      onSectionChange={setActiveSection}
+      currentProjectId={currentProjectId}
+      projects={projects}
+      onSelectProject={handleSelectProject}
+      onCreateProject={handleCreateProject}
+      onDeleteProject={handleDeleteProject}
+    >
       {renderSection()}
     </Layout>
   );
