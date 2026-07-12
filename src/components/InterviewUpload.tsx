@@ -83,7 +83,12 @@ export default function InterviewUpload({ onUploadSuccess, currentProjectId = 'd
         data = await response.json();
       } else {
         const text = await response.text();
-        console.error("Unexpected non-JSON response:", text);
+        console.error("Unexpected non-JSON response:", text.substring(0, 500));
+        
+        if (text.includes("Cookie check") || text.includes("aistudio_auth_flow")) {
+          throw new Error("Su navegador está bloqueando las cookies de seguridad (común en Safari/iOS). Por favor, abra la aplicación en una nueva pestaña usando el botón de flecha arriba a la derecha para continuar.");
+        }
+        
         // Sometimes proxies or Vite fallback to HTML with a 2xx or 4/5xx status
         throw new Error(
           !response.ok 
@@ -101,7 +106,11 @@ export default function InterviewUpload({ onUploadSuccess, currentProjectId = 'd
       setMetadata({ name: '', source: '', country: '', date: new Date().toISOString().split('T')[0].replace(/-/g, '/'), cargo: '', medio: '', linea_editorial: '', idioma_original: 'Español', sexo: '' });
     } catch (err: any) {
       console.error('Upload failed:', err);
-      setError(err.message || 'Error al cargar el archivo. Inténtalo de nuevo.');
+      let errorMessage = err.message || 'Error al cargar el archivo. Inténtalo de nuevo.';
+      if (errorMessage.includes('NetworkError') || errorMessage.includes('Failed to fetch')) {
+        errorMessage = 'Error de conexión. Si estás subiendo un audio/archivo grande, es posible que supere el límite de 32MB de la plataforma. Intenta comprimirlo o usar un archivo más pequeño.';
+      }
+      setError(errorMessage);
     } finally {
       setUploading(false);
     }
@@ -143,36 +152,46 @@ export default function InterviewUpload({ onUploadSuccess, currentProjectId = 'd
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1.5 block">Medio / Agencia</label>
-                  <input
-                    type="text"
+                  <select
                     value={metadata.source}
                     onChange={e => setMetadata({ ...metadata, source: e.target.value })}
-                    placeholder="Ej. Corriere della Sera"
-                    className="w-full px-4 py-2 bg-slate-50 border border-slate-200 rounded text-sm focus:ring-1 focus:ring-indigo-500 outline-none transition-all placeholder:text-slate-300"
-                  />
+                    className="w-full px-4 py-2 bg-slate-50 border border-slate-200 rounded text-sm focus:ring-1 focus:ring-indigo-500 outline-none transition-all"
+                  >
+                    <option value="">Seleccionar</option>
+                    <option value="Corriere della Sera">Corriere della Sera</option>
+                    <option value="Repubblica">Repubblica</option>
+                    <option value="El País">El País</option>
+                    <option value="El Mundo">El Mundo</option>
+                  </select>
                 </div>
                 <div>
                   <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1.5 block">Línea Editorial</label>
-                  <input
-                    type="text"
+                  <select
                     value={metadata.linea_editorial}
                     onChange={e => setMetadata({ ...metadata, linea_editorial: e.target.value })}
-                    placeholder="Ej. Conservador, Progresista"
-                    className="w-full px-4 py-2 bg-slate-50 border border-slate-200 rounded text-sm focus:ring-1 focus:ring-indigo-500 outline-none transition-all placeholder:text-slate-300"
-                  />
+                    className="w-full px-4 py-2 bg-slate-50 border border-slate-200 rounded text-sm focus:ring-1 focus:ring-indigo-500 outline-none transition-all"
+                  >
+                    <option value="">Seleccionar</option>
+                    <option value="centro-izquierda">Centro-izquierda</option>
+                    <option value="centro-derecha">Centro-derecha</option>
+                  </select>
                 </div>
               </div>
 
               <div className="grid grid-cols-3 gap-4">
                 <div>
                   <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1.5 block">Cargo del Entrevistado</label>
-                  <input
-                    type="text"
+                  <select
                     value={metadata.cargo}
                     onChange={e => setMetadata({ ...metadata, cargo: e.target.value })}
-                    placeholder="Ej. Redactor"
-                    className="w-full px-4 py-2 bg-slate-50 border border-slate-200 rounded text-sm focus:ring-1 focus:ring-indigo-500 outline-none transition-all placeholder:text-slate-300"
-                  />
+                    className="w-full px-4 py-2 bg-slate-50 border border-slate-200 rounded text-sm focus:ring-1 focus:ring-indigo-500 outline-none transition-all"
+                  >
+                    <option value="">Seleccionar</option>
+                    <option value="Dirección">Dirección</option>
+                    <option value="Redactor/a jefe">Redactor/a jefe</option>
+                    <option value="Redacción">Redacción</option>
+                    <option value="Experto">Experto</option>
+                  </select>
                 </div>
                 <div>
                   <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1.5 block">Género</label>
@@ -204,13 +223,15 @@ export default function InterviewUpload({ onUploadSuccess, currentProjectId = 'd
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1.5 block">País</label>
-                  <input
-                    type="text"
+                  <select
                     value={metadata.country}
                     onChange={e => setMetadata({ ...metadata, country: e.target.value })}
-                    placeholder="Ej. Italia"
-                    className="w-full px-4 py-2 bg-slate-50 border border-slate-200 rounded text-sm focus:ring-1 focus:ring-indigo-500 outline-none transition-all placeholder:text-slate-300"
-                  />
+                    className="w-full px-4 py-2 bg-slate-50 border border-slate-200 rounded text-sm focus:ring-1 focus:ring-indigo-500 outline-none transition-all"
+                  >
+                    <option value="">Seleccionar</option>
+                    <option value="España">España</option>
+                    <option value="Italia">Italia</option>
+                  </select>
                 </div>
                 <div>
                   <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1.5 block">Fecha de Origen</label>

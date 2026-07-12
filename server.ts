@@ -207,7 +207,8 @@ const upload = multer({
   }
 });
 
-app.use(express.json());
+app.use(express.json({ limit: "50mb" }));
+app.use(express.urlencoded({ limit: "50mb", extended: true }));
 
 /**
  * Robust wrapper to call Gemini API with retry logic and fallback models.
