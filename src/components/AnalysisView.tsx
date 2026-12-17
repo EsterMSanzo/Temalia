@@ -23,7 +23,9 @@ import {
   Radar, RadarChart, PolarGrid, PolarAngleAxis, PolarRadiusAxis, ResponsiveContainer,
   BarChart, Bar, XAxis, YAxis, Tooltip, Cell
 } from 'recharts';
-import { chatAboutInterview } from '../services/geminiService';
+import { activeProfile, chatAboutInterview } from '../services/aiService';
+import { describe } from '../providers';
+import ModelComparison from './ModelComparison';
 import html2canvas from 'html2canvas-pro';
 import { jsPDF } from 'jspdf';
 import ThemeQuotesViewer from './ThemeQuotesViewer';
@@ -37,7 +39,7 @@ interface AnalysisViewProps {
  * AnalysisView Component
  * Displays the detailed AI-generated analysis of an interview.
  * Provides views for transcription, extracted themes, quotes, and a chat interface
- * to query the document using Gemini.
+ * to query the document using the selected provider.
  */
 export default function AnalysisView({ interview, onBack }: AnalysisViewProps) {
   const [chatMessages, setChatMessages] = useState<{ role: 'user' | 'model', content: string }[]>([]);
@@ -138,13 +140,15 @@ export default function AnalysisView({ interview, onBack }: AnalysisViewProps) {
   const handleSendMessage = async () => {
     if (!userInput.trim()) return;
     
+    const ai = activeProfile();
+    if (!window.confirm('Se enviarán el alias, el resumen y la conversación a ' + describe(ai) + '. ¿Continuar?')) return;
     const newMessages = [...chatMessages, { role: 'user' as const, content: userInput }];
     setChatMessages(newMessages);
     setUserInput('');
     setIsTyping(true);
 
     try {
-      const response = await chatAboutInterview(interview, newMessages);
+      const response = await chatAboutInterview(interview, ai, newMessages);
       setChatMessages([...newMessages, { role: 'model' as const, content: response }]);
     } catch (error: any) {
       console.error('Chat failed:', error);
@@ -218,6 +222,8 @@ export default function AnalysisView({ interview, onBack }: AnalysisViewProps) {
            </span>
         </div>
       </div>
+
+      <ModelComparison interview={interview} />
 
       {showChat && (
         <div className="bg-white rounded-xl border border-slate-200 shadow-xl overflow-hidden animate-in slide-in-from-top-4 duration-300">
@@ -295,7 +301,8 @@ export default function AnalysisView({ interview, onBack }: AnalysisViewProps) {
             </div>
             <p className="mt-3 text-xs leading-5 text-slate-500">
               {analysis.provenance
-                ? [analysis.provenance.model || 'Importación manual',
+                ? [analysis.provenance.provider, analysis.provenance.model || 'Importación manual',
+                  analysis.provenance.transcriber && 'Transcripción · ' + analysis.provenance.transcriber,
                   analysis.provenance.promptVersion && 'Instrucciones ' + analysis.provenance.promptVersion,
                   new Date(analysis.provenance.savedAt).toLocaleString('es-ES')].filter(Boolean).join(' · ')
                 : 'Análisis anterior sin registro de modelo y fecha.'}

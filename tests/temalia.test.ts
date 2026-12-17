@@ -7,7 +7,7 @@ import { once } from 'node:events';
 import Database from 'better-sqlite3';
 import { jsPDF } from 'jspdf';
 
-test('Temalia 1.2 en una instalación temporal', async t => {
+test('Temalia 1.3 en una instalación temporal', async t => {
   const cwd = process.cwd();
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'temalia-test-'));
   const old = path.join(temp, 'A', 'uploads');
@@ -299,7 +299,7 @@ test('Temalia 1.2 en una instalación temporal', async t => {
     let fallback = false;
     t.mock.method(app.locals, 'createGemini', () => ({ models: {
       generateContent: async ({ model }: { model: string }) => {
-        if (fallback && model === 'gemini-3.5-flash') throw new Error('Modelo simulado no disponible');
+        if (fallback && model === 'gemini-3.6-flash') throw new Error('Modelo simulado no disponible');
         return { text, modelVersion: model + '-demo' };
       }
     } }));
@@ -321,7 +321,7 @@ test('Temalia 1.2 en una instalación temporal', async t => {
     const empty = await read();
     assert.deepEqual(empty.analisis_tematico, []);
     assert.equal(empty.provenance.model, 'gemini-flash-latest-demo');
-    assert.equal(empty.provenance.promptVersion, '1.2.1');
+    assert.equal(empty.provenance.promptVersion, '1.3.2');
     assert.ok(Date.parse(empty.provenance.savedAt));
     assert.equal((await save({ ...valid, analisis_tematico: [
       { tema: 'Trabajo', citas_textuales: ['Texto  de prueba', 'Fragmento inventado'] }
@@ -457,6 +457,11 @@ test('Temalia 1.2 en una instalación temporal', async t => {
     const word = await mammoth.extractRawText({ buffer: Buffer.from(await (await api('/export/word')).arrayBuffer()) });
     assert.match(word.value, /Marca manual 00:01\.5 – 00:03\.0/);
     assert.match(word.value, /modelo-demo/);
+    assert.match(word.value, /Transcripción · Google Gemini · modelo-demo/);
+    const participants = book.getWorksheet('Entrevistados')!;
+    const recorded = participants.getRows(2, participants.rowCount - 1)!.find(r => r.getCell(7).value === 'modelo-demo')!;
+    assert.equal(recorded.getCell(10).value, 'Google Gemini');
+    assert.equal(recorded.getCell(11).value, 'Google Gemini · modelo-demo');
     assert.equal((await put(renewed + '/timing', {clear:true})).status, 200);
     assert.equal((await context(renewed)).timing, null);
     analysis.analisis_tematico[0].marcas_segundos.pop();
@@ -478,7 +483,7 @@ test('Temalia 1.2 en una instalación temporal', async t => {
     old.close();
     database.initDb();
     const db = database.default;
-    assert.equal(db.pragma('user_version', {simple: true}), 4);
+    assert.equal(db.pragma('user_version', {simple: true}), 5);
     const row = db.prepare('SELECT * FROM quotes').get() as Record<string, string>;
     assert.equal(row.interview_id, 'id-anterior');
     assert.equal(row.cita, 'Cita antigua');
@@ -493,6 +498,7 @@ test('Temalia 1.2 en una instalación temporal', async t => {
     fs.renameSync('temalia.db', 'test-legacy-v2.db');
     const old = new Database('temalia.db');
     old.exec(`
+      CREATE TABLE interviews (id TEXT PRIMARY KEY);
       CREATE TABLE quotes (review_key TEXT UNIQUE, review_status TEXT, reviewed_at TEXT, source_match TEXT);
       INSERT INTO quotes VALUES ('clave', 'confirmed', '2026-01-02T03:04:05Z', 'exact');
       PRAGMA user_version=3;
@@ -506,5 +512,23 @@ test('Temalia 1.2 en una instalación temporal', async t => {
       assert.equal(quote.audio_range, null);
       database.default.close();
     }
+  });
+  await t.test('el esquema 4 conserva el análisis y las revisiones al añadir las comparaciones', () => {
+    fs.renameSync('temalia.db', 'test-legacy-v3.db');
+    const old = new Database('temalia.db');
+    old.exec(`
+      CREATE TABLE interviews (id TEXT PRIMARY KEY, analysis TEXT);
+      CREATE TABLE quotes (interview_id TEXT, review_log TEXT);
+      INSERT INTO interviews VALUES ('anterior', '{"summary":"Resumen previo"}');
+      INSERT INTO quotes VALUES ('anterior','[{"status":"confirmed"}]');
+      PRAGMA user_version=4;
+    `);
+    old.close();
+    database.initDb();
+    const upgraded = database.default;
+    assert.equal(upgraded.pragma('user_version', { simple: true }), 5);
+    assert.equal(upgraded.prepare('SELECT analysis FROM interviews').pluck().get(), '{"summary":"Resumen previo"}');
+    assert.equal(upgraded.prepare('SELECT review_log FROM quotes').pluck().get(), '[{"status":"confirmed"}]');
+    assert.equal(upgraded.prepare('SELECT COUNT(*) FROM analysis_runs').pluck().get(), 0);
   });
 });

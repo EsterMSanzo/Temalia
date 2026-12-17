@@ -12,7 +12,10 @@ import dotenv from "dotenv";
 import { ensureUploads, fingerprint, extractText, hasOriginal, originalPath, uploadDir } from './originals.ts';
 
 import { google } from "googleapis";
-import { GoogleGenAI, createPartFromUri } from "@google/genai";
+import { aiError, generate, geminiAudio, parseJSON, profile, speechProfile, transcribe } from './ai.ts';
+import type { Analysis } from './src/types.ts';
+import { providers, transcribers } from './src/providers.ts';
+import { GoogleGenAI } from "@google/genai";
 import db, { initDb, nextAlias } from "./db.ts";
 import { attachReviews, getQuotesByTheme, getComparativeAnalysis, getRelations, getAllThemes, getInterviewees } from "./analysisController.ts";
 import { exportToWord, exportToExcel } from "./exportController.ts";
@@ -160,6 +163,8 @@ app.post("/api/export/google-docs", async (req, res) => {
     const body = [
       `${title}\n`,
       `Entrevista: ${interview.name}\nMedio: ${interview.medio || interview.source || 'Sin medio'}\nFecha: ${dateFormatted || 'Sin fecha'}\n`,
+      analysis.provenance ? [analysis.provenance.provider, analysis.provenance.model || 'Importación manual',
+        analysis.provenance.transcriber, analysis.provenance.promptVersion, analysis.provenance.savedAt].filter(Boolean).join(' · ') + '\n' : '',
       `RESUMEN EJECUTIVO\n${analysis.summary || 'Sin resumen'}\n`,
       `TEMAS CLAVE\n${themes.map((t: any) => `- ${t.tema} (${(t.citas_textuales || []).length} citas)`).join('\n') || 'Sin temas'}\n`,
       `CITAS DESTACADAS\n${topQuotes.map((q: any) => `"${q.text}" (${q.context})`).join('\n\n') || 'Sin citas'}\n`,
@@ -228,72 +233,13 @@ const upload = multer({
   }
 });
 
-/**
- * Robust wrapper to call Gemini API with retry logic and fallback models.
- * Handles 503 (UNAVAILABLE) and 429 (RESOURCE_EXHAUSTED) errors gracefully.
- */
-async function callGeminiWithRetryAndFallback(
-  ai: any,
-  params: {
-    contents: any;
-    config?: any;
-    defaultModel?: string;
-  }
-) {
-  const models = [
-    params.defaultModel || "gemini-3.5-flash",
-    "gemini-flash-latest",
-    "gemini-3.1-flash-lite"
-  ];
-
-  let lastError: any = null;
-
-  for (const model of models) {
-    for (let attempt = 1; attempt <= 3; attempt++) {
-      try {
-        console.log(`[Gemini Retry Helper] Attempting generation with model ${model} (attempt ${attempt})...`);
-        const res = await ai.models.generateContent({
-          model,
-          contents: params.contents,
-          config: params.config
-        });
-        if (res && res.text) {
-          console.log(`[Gemini Retry Helper] Success using model: ${model}`);
-          return { text: res.text, model: res.modelVersion || model };
-        }
-        throw new Error("Empty response from Gemini model " + model);
-      } catch (err: any) {
-        lastError = err;
-        const errMessage = err?.message || "";
-        const errStatus = err?.status || "";
-        const errCode = err?.code || 0;
-        
-        console.error(`[Gemini Retry Helper] Error with model ${model} on attempt ${attempt}:`, errMessage, "Status:", errStatus, "Code:", errCode);
-
-        // Check if it's a 503 (UNAVAILABLE) or 429 (RESOURCE_EXHAUSTED)
-        const isTemporary = 
-          errMessage.includes("503") || 
-          errMessage.includes("UNAVAILABLE") || 
-          errMessage.includes("429") || 
-          errMessage.includes("RESOURCE_EXHAUSTED") ||
-          errStatus === "UNAVAILABLE" ||
-          errCode === 503 ||
-          errCode === 429;
-
-        if (isTemporary && attempt < 3) {
-          const delay = attempt * 1500; // 1.5s, 3s backoff
-          console.log(`[Gemini Retry Helper] Temporary error, retrying in ${delay}ms...`);
-          await new Promise(resolve => setTimeout(resolve, delay));
-        } else {
-          // If not temporary or we've exhausted attempts for this model, break to try the next model
-          break;
-        }
-      }
-    }
-  }
-
-  throw lastError || new Error("Failed to call Gemini API after trying multiple models and retrying.");
-}
+app.post('/api/ai/test', async (req, res) => {
+  try {
+    const p = profile(req);
+    const result = await generate(req, p, 'Responde solo OK.', [{ role: 'user', content: 'OK' }]);
+    res.json({ model: result.model });
+  } catch (error) { aiError(res, error); }
+});
 
 // Browsers report audio types inconsistently, so the extension decides.
 // ponytail: Gemini documents WAV, MP3, AIFF, AAC, OGG and FLAC; .m4a/.webm may be refused by the model.
@@ -303,15 +249,17 @@ const AUDIO_MIME: Record<string, string> = {
 };
 
 /** Strips the real name out of extractedMetadata, applies the other detected metadata and stores the analysis and its quotes. */
-function saveAnalysis(interview: any, analysis: any, sourceText: string, model: string | null) {
+function saveAnalysis(interview: any, analysis: any, sourceText: string, model: string | null,
+  provider?: string, transcriber?: string, comparison = false) {
   validateAnalysis(analysis, !!interview.is_audio);
   analysis.provenance = {
-    model, promptVersion: model ? promptVersion : null, savedAt: new Date().toISOString(),
+    provider, transcriber, model, promptVersion: model ? promptVersion : null, savedAt: new Date().toISOString(),
     source: interview.is_audio ? 'transcript' : 'document'
   };
   const timings = analysis.analisis_tematico.map(group => {
     const ranges = group.citas_textuales.map((_, i) => interview.is_audio ? quoteTiming(group, i, model) : null);
     delete group.marcas_segundos;
+    delete group.reviews;
     return ranges;
   });
   const corpus = normalizeSource(interview.is_audio ? analysis.transcription! : sourceText);
@@ -319,6 +267,24 @@ function saveAnalysis(interview: any, analysis: any, sourceText: string, model: 
   // The real name lives only in real_name: it is never sent to the browser or exported.
   const realName = typeof meta.name === 'string' && meta.name.trim() ? meta.name.trim() : (interview.real_name || null);
   if (analysis.extractedMetadata) delete analysis.extractedMetadata.name;
+
+  const storeRun = (record: Analysis) => {
+    const id = randomUUID();
+    // A comparison needs neither a copy of the full transcript nor personal metadata.
+    const { provenance, summary, sentiment, insights, analisis_tematico } = record;
+    const themes = Array.isArray(analisis_tematico) ? analisis_tematico
+      .filter(group => typeof group?.tema === 'string' && Array.isArray(group.citas_textuales))
+      .map(({ tema, citas_textuales }) => ({ tema, citas_textuales })) : [];
+    const result = JSON.stringify({ provenance, summary, sentiment, insights, analisis_tematico: themes });
+    db.prepare('INSERT INTO analysis_runs (id, interview_id, result) VALUES (?, ?, ?)').run(id, interview.id, result);
+    return id;
+  };
+  if (comparison) {
+    const current = db.prepare('SELECT analysis FROM interviews WHERE id = ?').pluck().get(interview.id);
+    if (current !== interview.analysis) throw new InvalidAnalysis();
+    const id = storeRun(analysis);
+    return { id, status: 'comparison', provenance: analysis.provenance };
+  }
 
   let source = interview.source;
   let country = interview.country;
@@ -330,6 +296,9 @@ function saveAnalysis(interview: any, analysis: any, sourceText: string, model: 
   if (typeof analysis.transcription === 'string') textPreview = analysis.transcription.substring(0, 500);
 
   db.transaction(() => {
+    const current = db.prepare('SELECT analysis FROM interviews WHERE id = ?').get(interview.id) as {analysis: string};
+    if (current.analysis !== interview.analysis) throw new InvalidAnalysis();
+    if (current.analysis) storeRun(JSON.parse(current.analysis));
     db.prepare(`
       UPDATE interviews
       SET analysis = ?, status = 'analyzed', source = ?, country = ?, date = ?, text_preview = ?, real_name = ?
@@ -388,16 +357,6 @@ app.get("/api/health", (req, res) => {
 app.get("/api/test-gemini", async (req, res) => {
   res.json({ hasKey: !!process.env.GEMINI_API_KEY });
 });
-
-/** Key typed in Settings (sent per request) wins; the server's .env key is the fallback and never leaves the server. */
-function resolveGeminiKey(req: Request): string {
-  const clientApiKey = req.header('X-Gemini-API-Key')?.trim();
-  const apiKey = clientApiKey || process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) {
-    throw new Error("Falta la API key de Gemini: escríbela en Ajustes.");
-  }
-  return apiKey;
-}
 
 const listFields = `id, name, source, country, date, created_at AS createdAt, status,
   is_audio, mimetype, cargo, medio, linea_editorial, idioma_original, pais, tipo_medio, sexo, file_path, original_sha256`;
@@ -698,24 +657,47 @@ app.put('/api/quotes/:key/timing', (req, res) => {
   res.json({ timing, history: JSON.parse(row.review_log) });
 });
 
-/**
- * Performs secure server-side Gemini analysis on an interview's extracted text.
- * This ensures API keys are kept safe on the server and prevents "permission denied"
- * issues from restricted client origins on shared builds.
- */
+app.get('/api/interviews/:id/runs', (req, res) => {
+  const rows = db.prepare('SELECT id, result FROM analysis_runs WHERE interview_id = ? ORDER BY rowid DESC')
+    .all(req.params.id) as { id: string; result: string }[];
+  res.json(rows.map(({ id, result }) => ({ id, analysis: JSON.parse(result) })));
+});
+
+app.delete('/api/interviews/:id/runs/:run', (req, res) => {
+  const deleted = db.prepare('DELETE FROM analysis_runs WHERE interview_id = ? AND id = ?').run(req.params.id, req.params.run);
+  res.sendStatus(deleted.changes ? 204 : 404);
+});
+
 app.post("/api/interviews/:id/analyze", async (req: Request, res: Response) => {
   const interviewId = req.params.id;
   const interview: any = db.prepare('SELECT * FROM interviews WHERE id = ?').get(interviewId);
   if (!interview) return res.status(404).json({ error: "Interview not found" });
 
   try {
-    // 1. Extract text (audio goes to Gemini as a file and is transcribed there)
-    const isAudio = !!interview.is_audio;
-    if (interview.original_sha256 && fingerprint(interview.file_path) !== interview.original_sha256)
+    const main = profile(req);
+    const comparison = req.body?.comparison === true;
+    if (comparison && !interview.analysis) return res.status(409).json({ error: 'Primero crea el análisis principal.' });
+    const audio = !!interview.is_audio;
+    const reuse = comparison && audio;
+    const speech = audio && !reuse ? speechProfile(req, main) : null;
+    const isAudio = speech?.provider === 'gemini' && main.provider === 'gemini' && main.model === speech.model && main.key === speech.key;
+    if (!reuse && interview.original_sha256 && fingerprint(interview.file_path) !== interview.original_sha256)
       return res.status(409).json({ error: 'El archivo ha cambiado desde su registro. Comprueba el original.' });
-    const textForAnalysis = isAudio ? "" : await extractText(interview);
+    const mime = AUDIO_MIME[path.extname(interview.file_path || '').toLowerCase()] || interview.mimetype;
+    let textForAnalysis = audio ? '' : await extractText(interview);
+    let transcriptionSource: string | undefined;
+    if (reuse) {
+      const previous = JSON.parse(interview.analysis);
+      textForAnalysis = previous.transcription;
+      transcriptionSource = previous.provenance?.transcriber || 'Transcripción guardada';
+    } else if (speech && !isAudio) {
+      const transcript = await transcribe(req, speech, originalPath(interview.file_path), mime);
+      textForAnalysis = transcript.text;
+      transcriptionSource = transcribers[speech.provider] + ' · ' + transcript.model;
+    }
+    if (!isAudio && (typeof textForAnalysis !== 'string' || !textForAnalysis.trim()))
+      return res.status(422).json({ error: 'No hay texto o transcripción disponible para analizar.' });
 
-    // 2. Call Gemini API server-side
     const TEMAS_PERMITIDOS = [
       'Uso de IA en redacciones', 'Automatización', 'Ética', 'Sesgos algorítmicos', 
       'Relación con la audiencia', 'Credibilidad', 'Verificación', 'Desinformación', 
@@ -797,59 +779,21 @@ ${isAudio ? `
       IMPORTANTE: No incluyas texto fuera del JSON. Devuelve únicamente el JSON estructural.
     `;
 
-    const ai = app.locals.createGemini(resolveGeminiKey(req));
-    let uploadedFileName: string | undefined;
-    let geminiRes: any;
-    try {
-      let materialPart: any;
-      if (isAudio) {
-        const mimeType = AUDIO_MIME[path.extname(interview.original_name || interview.file_path).toLowerCase()] || interview.mimetype;
-        let file = await ai.files.upload({ file: originalPath(interview.file_path), config: { mimeType } });
-        uploadedFileName = file.name;
-        // Audio is usually ready at once; wait up to ~60 s if Gemini is still processing it.
-        for (let i = 0; i < 30 && file.state === 'PROCESSING'; i++) {
-          await new Promise(resolve => setTimeout(resolve, 2000));
-          file = await ai.files.get({ name: file.name! });
-        }
-        if (file.state !== 'ACTIVE') {
-          throw new Error("Gemini no pudo procesar el archivo de audio.");
-        }
-        materialPart = createPartFromUri(file.uri!, file.mimeType!);
-      } else {
-        materialPart = { text: `TEXTO DE LA ENTREVISTA:\n${textForAnalysis}` };
-      }
-
-      geminiRes = await callGeminiWithRetryAndFallback(ai, {
-        defaultModel: "gemini-3.5-flash",
-        contents: [{ text: systemPrompt }, materialPart],
-        config: {
-          responseMimeType: "application/json",
-          temperature: 0
-        }
-      });
-    } finally {
-      // Do not leave the recording stored on Google's side.
-      if (uploadedFileName) {
-        await ai.files.delete({ name: uploadedFileName }).catch((e: any) => console.error("Could not delete uploaded audio:", e?.message));
+    const result = isAudio
+      ? await geminiAudio(req, speech, originalPath(interview.file_path), mime, systemPrompt)
+      : await generate(req, main, systemPrompt, [{ role: 'user', content: 'TEXTO DE LA ENTREVISTA:\n' + textForAnalysis }], true);
+    const analysis = parseJSON(result.text);
+    if (!analysis || typeof analysis !== 'object') throw new InvalidAnalysis();
+    if (audio && !isAudio) {
+      analysis.transcription = textForAnalysis;
+      if (Array.isArray(analysis.analisis_tematico)) {
+        for (const group of analysis.analisis_tematico) if (group) delete group.marcas_segundos;
       }
     }
-
-    if (!geminiRes.text) {
-      throw new Error("No response from Gemini");
-    }
-
-    let analysis;
-    try {
-      analysis = JSON.parse(geminiRes.text.trim());
-    } catch {
-      throw new InvalidAnalysis();
-    }
-    res.json(saveAnalysis(interview, analysis, textForAnalysis, geminiRes.model));
-  } catch (error: any) {
-    if (error instanceof InvalidAnalysis) return res.status(422).json({ error: error.message });
-    console.error("Server-side Analysis failed:", error);
-    res.status(500).json({ error: error.message || "Failed to analyze interview on server" });
-  }
+    if (isAudio) transcriptionSource = 'Google Gemini · ' + result.model;
+    res.json(saveAnalysis(interview, analysis, textForAnalysis, result.model,
+      providers[main.provider].name, transcriptionSource, comparison));
+  } catch (error) { aiError(res, error); }
 });
 
 /**
@@ -875,23 +819,11 @@ app.post("/api/interviews/:id/chat", async (req: Request, res: Response) => {
       Responde de forma profesional y periodística. Solo responde preguntas basadas en el contexto de la entrevista o el análisis cualitativo.
     `;
 
-    const ai = app.locals.createGemini(resolveGeminiKey(req));
-    const geminiRes = await callGeminiWithRetryAndFallback(ai, {
-      defaultModel: "gemini-3.5-flash",
-      contents: [
-        { role: 'user', parts: [{ text: systemPrompt }] },
-        ...messages.map((m: any) => ({ 
-          role: m.role, 
-          parts: [{ text: m.content }] 
-        }))
-      ]
-    });
-
-    res.json({ text: geminiRes.text || "No response generated." });
-  } catch (error: any) {
-    console.error("Server-side Chat failed:", error);
-    res.status(500).json({ error: error.message || "Failed to chat on server" });
-  }
+    if (!messages.every(m => ['user', 'model'].includes(m?.role) && typeof m.content === 'string'))
+      return res.sendStatus(400);
+    const result = await generate(req, profile(req), systemPrompt, messages);
+    res.json({ text: result.text });
+  } catch (error) { aiError(res, error); }
 });
 
 /**
@@ -903,16 +835,10 @@ app.post("/api/translate", async (req: Request, res: Response) => {
     return res.status(400).json({ error: "Missing text" });
   }
   try {
-    const ai = app.locals.createGemini(resolveGeminiKey(req));
-    const geminiRes = await callGeminiWithRetryAndFallback(ai, {
-      contents: [{ text: `Traduce al español el siguiente texto. Devuelve solo la traducción, sin comillas ni comentarios.\n\n${text}` }],
-      config: { temperature: 0 }
-    });
-    res.json({ translatedText: geminiRes.text.trim() });
-  } catch (error: any) {
-    console.error("Translate failed:", error);
-    res.status(500).json({ error: error.message || "No se pudo traducir" });
-  }
+    const result = await generate(req, profile(req),
+      'Traduce al español. Devuelve solo la traducción, sin comillas ni comentarios.', [{ role: 'user', content: text }]);
+    res.json({ translatedText: result.text.trim() });
+  } catch (error) { aiError(res, error); }
 });
 
 app.put("/api/interviews/:id/metadata",(req: Request, res: Response) => {

@@ -6,12 +6,12 @@
   <img alt="Licencia MIT" src="https://img.shields.io/badge/licencia-MIT-6366f1">
   <img alt="Windows" src="https://img.shields.io/badge/Windows-doble%20clic-0f172a">
   <img alt="Node.js 24 o superior" src="https://img.shields.io/badge/Node.js-24%2B-22c55e">
-  <img alt="IA: Gemini" src="https://img.shields.io/badge/IA-Gemini-22d3ee">
+  <img alt="Temalia 1.3.2" src="https://img.shields.io/badge/Temalia-1.3.2-22d3ee">
 </p>
 
 **Temalia** ayuda a analizar entrevistas cualitativas. Subes una entrevista (texto, PDF, Word o audio) y la IA te devuelve sus temas, las citas literales de cada tema, un resumen y el tono. Después puedes comparar entrevistas, filtrar por país, medio o cargo, y exportar todo a Word, Excel o PDF para tu tesis.
 
-La app funciona **en tu propio ordenador**. No hay ningún servidor central ni cuentas: cada persona la descarga, pone su propia clave de Gemini y guarda sus entrevistas en su disco.
+La app funciona **en tu propio ordenador**. Cada investigador elige un modelo en su navegador. Puedes seguir con Gemini o usar OpenAI, Claude, DeepSeek, Mistral, OpenRouter, Ollama o una API compatible con OpenAI. La [guía de IA](docs/IA.md) explica cómo configurar el audio y comparar dos análisis de la misma entrevista.
 
 > **¿Por qué «Temalia»?** Viene de *tema* y *liar* (atar): la app ata cada cita con su tema y los temas entre sí. Además suena a *Italia*, porque nació para comparar la prensa de España y de Italia.
 
@@ -26,6 +26,7 @@ La app funciona **en tu propio ordenador**. No hay ningún servidor central ni c
 - [Qué hace](#qué-hace)
 - [Tus datos son tuyos](#tus-datos-son-tuyos)
 - [Instalación en 3 pasos](#instalación-en-3-pasos)
+- [Proveedores, transcripción y comparación](docs/IA.md)
 - [Cómo se usa](#cómo-se-usa)
 - [Acceso local](#acceso-local)
 - [Exportar a Google Docs (opcional)](#exportar-a-google-docs-opcional)
@@ -39,13 +40,14 @@ La app funciona **en tu propio ordenador**. No hay ningún servidor central ni c
 
 | | |
 |---|---|
-| 📄 **Entrevistas en texto y audio** | Acepta `.txt`, `.pdf`, `.docx`, `.mp3` y `.wav`. Los audios se transcriben solos. |
-| 🧩 **Análisis temático** | Gemini detecta los temas y extrae las citas literales que los sostienen. |
+| 📄 **Entrevistas en texto y audio** | Acepta `.txt`, `.pdf`, `.docx`, `.mp3` y `.wav`. Para audio, configura también la transcripción. |
+| 🧩 **Análisis temático** | El modelo elegido detecta los temas y extrae las citas literales que los sostienen. |
+| 🔬 **Comparación de modelos** | Contrasta resúmenes, tono, temas y citas sin duplicar los datos del estudio. |
 | 🕵️ **Seudonimización** | Cada participante recibe un alias dentro del proyecto. Revisa las citas, el resumen y las transcripciones por si contienen datos identificativos. |
 | 🔎 **Comparación cruzada** | Filtra por país, medio, cargo, línea editorial o género, y compara España e Italia tema por tema. |
 | 🕸️ **Mapa de relaciones** | Un grafo muestra qué entrevistados hablan de qué temas. |
 | 💬 **Revisor** | Pregunta a la IA sobre una entrevista concreta («¿qué dice sobre la ética?»). |
-| 🌍 **Traducción de citas** | Traduce una cita del italiano al español (o al revés) con un clic. |
+| 🌍 **Traducción de citas** | Traduce una cita al español con un clic. |
 | 📤 **Exportación** | Word para la tesis, Excel con toda la base de datos, PDF de cualquier vista y, si quieres, Google Docs. |
 
 <table>
@@ -65,13 +67,13 @@ La app funciona **en tu propio ordenador**. No hay ningún servidor central ni c
 
 ## Tus datos son tuyos
 
-Temalia no tiene servidor en internet. La app, la base de datos y los archivos de las entrevistas están en tu ordenador. Lo único que sale de él es lo que hace falta para analizar: el texto o el audio de la entrevista viaja a Gemini, la IA de Google, **con tu propia clave**.
+La aplicación, la base de datos y los originales están en tu equipo. Cuando usas IA, el servicio que elijas recibe el contenido necesario para cada operación. Antes de confirmar, comprueba los destinatarios. El análisis de audio puede involucrar dos servicios.
 
 ```mermaid
 flowchart LR
     subgraph PC["🖥️ Tu ordenador"]
         direction TB
-        N["🌐 Navegador<br/>(tu clave de Gemini)"]
+        N["🌐 Navegador<br/>(perfiles de IA)"]
         A["⚙️ Temalia"]
         DB[("🗄️ temalia.db<br/>proyectos, análisis, citas")]
         UP["📁 uploads/<br/>archivos de las entrevistas"]
@@ -79,17 +81,20 @@ flowchart LR
         A <--> DB
         A <--> UP
     end
-    G["✨ Gemini (Google)"]
-    A -- "texto o audio para analizar" --> G
+    G["Modelo elegido (local o remoto)"]
+    T["Transcriptor elegido (local o remoto)"]
+    A -- "grabación" --> T
+    T -- "transcripción" --> A
+    A -- "texto y metadatos o audio con Gemini" --> G
     G -- "temas, citas, resumen" --> A
 ```
 
 - **Acceso local.** No hay contraseña. Protege tu sesión de Windows y limita el acceso a la carpeta y a las copias.
-- **Tu clave de Gemini se queda en tu navegador.** Se envía a Temalia solo para lanzar cada análisis; Temalia no la guarda ni la escribe en ningún archivo.
-- **Identidad.** El nombre detectado se guarda en una columna separada. Los originales y el texto libre pueden identificar a las personas. Revisa el contenido antes de enviarlo a Gemini y de compartir informes.
+- **Claves.** Se guardan en este navegador sin cifrado adicional. El servidor local recibe las que necesita para cada operación. Las claves de IA no forman parte de la base de entrevistas.
+- **Identidad.** El nombre detectado se guarda en una columna separada. Los originales y el texto libre pueden identificar a las personas. Revisa el contenido antes de enviarlo a los servicios elegidos y de compartir informes.
 
 > [!IMPORTANT]
-> Gemini es un servicio de Google: el contenido que analizas pasa por sus servidores. Revisa las [condiciones de la API de Gemini](https://ai.google.dev/gemini-api/terms) y lo que te exija tu comité de ética antes de subir entrevistas reales. Si usas la clave gratuita, Google puede usar ese contenido para mejorar sus productos; con una clave de pago, no.
+> Una transcripción puede contener nombres. Si eliges un transcriptor local y un analista remoto, el segundo recibe el texto completo. Revisa las condiciones de cada proveedor y las autorizaciones de tu estudio. Google Docs también recibe contenido si exportas a ese servicio.
 
 ---
 
@@ -141,15 +146,15 @@ npm run dev
 Después abre <http://localhost:3000> en el navegador.
 </details>
 
-### Pon tu clave de Gemini
+### Elige tu modelo de IA
 
-1. Consigue una clave gratis en [Google AI Studio](https://aistudio.google.com/apikey) (botón **Create API key**).
-2. En Temalia, abre **Configuración** (abajo a la izquierda).
-3. Pega la clave en **Clave API de Gemini** y pulsa **Guardar**.
+1. Abre **Configuración → Inteligencia artificial** y elige proveedor y modelo. Si ya usabas Gemini se conserva tu clave. Puedes obtener una en [Google AI Studio](https://aistudio.google.com/apikey).
+2. Introduce la clave del proveedor si la necesita. **Probar conexión** envía un mensaje breve al modelo de análisis y puede tener coste.
+3. Si vas a usar grabaciones, comprueba el servicio de transcripción. Pulsa **Guardar configuración**.
 
-<p align="center">
-  <img src="docs/img/ajustes.png" alt="Pantalla de Configuración con el campo de la clave de Gemini" width="80%">
-</p>
+![Configuración de Ollama y Whisper local](docs/img/ajustes-ia.png)
+
+Consulta la [guía de IA](docs/IA.md) para conectar otros servicios o trabajar con modelos locales.
 
 ---
 
@@ -157,7 +162,7 @@ Después abre <http://localhost:3000> en el navegador.
 
 ```mermaid
 flowchart LR
-    S["📤 Nueva Entrevista<br/>sube el archivo y<br/>rellena país, medio, cargo"] --> AN["✨ Analizar<br/>Gemini saca temas,<br/>citas y resumen"]
+    S["📤 Nueva Entrevista<br/>sube el archivo y<br/>rellena país, medio, cargo"] --> AN["✨ Analizar<br/>La IA extrae temas,<br/>citas y resumen"]
     AN --> R["🧐 Revisa<br/>corrige y pregunta<br/>al revisor"]
     R --> C["📊 Informes<br/>compara y filtra<br/>entre entrevistas"]
     C --> X["📤 Exporta<br/>Word · Excel · PDF<br/>· Google Docs"]
@@ -171,7 +176,13 @@ flowchart LR
 
 ---
 
-## Revisión de citas en la versión 1.2
+## Comparar modelos en la versión 1.3.2
+
+Abre una entrevista analizada y pulsa **Comparar modelos**. Selecciona el proveedor y el modelo, pulsa **Generar versión adicional** y revisa los resultados A y B. Despliega un tema para cotejar las citas. **Descargar comparación (JSON)** guarda el contraste por separado. El análisis principal sigue alimentando los informes del estudio.
+
+![Comparación con datos ficticios](docs/img/comparacion.png)
+
+## Revisión de citas
 
 1. En **Entrevistas**, abre un análisis y despliega un tema. También puedes ir a **Informes → Lectura por Tema** o **Ficha de Entrevistado**.
 2. Pulsa **Revisar fuente** para ver el fragmento en contexto. Puede contener datos identificativos. Temalia lo consulta localmente y lo excluye de la captura de PDF. Las citas y los demás textos del informe siguen requiriendo revisión.
@@ -180,7 +191,7 @@ flowchart LR
 
 La coincidencia automática solo normaliza espacios y saltos de línea. Conserva acentos, puntuación e idioma. Si hay varias coincidencias, usa **Anterior** y **Siguiente**. Al guardar la revisión o una marca manual, la aplicación recuerda la aparición seleccionada. Cambiar de aparición solo mueve el contexto de la transcripción. Comprueba el intervalo de audio antes de guardar. Una traducción, un nombre sustituido o una frase recortada pueden producir un resultado sin coincidencia. El cotejo automático nunca confirma una cita por sí solo.
 
-En los análisis nuevos se solicitan intervalos estimados a Gemini. El reproductor distingue las estimaciones de IA de las marcas importadas o manuales. Las estimaciones pueden faltar o ser inexactas. Si superan la duración que detecta el navegador, el reproductor pide corregirlas. Puedes añadir marcas a grabaciones anteriores sin volver a analizarlas.
+Si Gemini transcribe y analiza el audio en una sola operación, se le solicitan intervalos estimados. Con transcripción independiente puedes añadir las marcas manualmente. El reproductor distingue las estimaciones de IA de las marcas importadas o manuales. Las estimaciones pueden faltar o ser inexactas. Si superan la duración que detecta el navegador, el reproductor pide corregirlas. Puedes añadir marcas a grabaciones anteriores sin volver a analizarlas.
 
 **Historial de la cita** muestra las decisiones y las correcciones manuales con su fecha. No identifica al revisor. Tras una actualización solo se puede recuperar la última decisión que la versión anterior guardó con fecha. Si se repite el análisis, las citas idénticas del mismo tema conservan el historial cuando la fuente sigue siendo la misma. Las citas que desaparecen del análisis pierden su historial. Conserva una copia de seguridad antes de reemplazar un análisis.
 
@@ -227,11 +238,11 @@ El documento se crea en **tu** Google Drive. Las credenciales se quedan en tu na
 
 ## Copias de seguridad
 
-Todo está dentro de la carpeta de Temalia:
+La carpeta de Temalia contiene los datos del estudio. Los perfiles de IA se guardan aparte en el navegador.
 
 | Qué | Dónde |
 |---|---|
-| Proyectos, análisis y citas | `temalia.db` |
+| Proyectos, análisis, comparaciones y citas | `temalia.db` |
 | Archivos originales de las entrevistas | `uploads/` |
 
 Para hacer una copia, **cierra Temalia** y copia esos dos elementos a otro disco. Para restaurarla, vuelve a ponerlos en la carpeta.
@@ -255,13 +266,13 @@ Instala Node.js (versión LTS) desde <https://nodejs.org/es/download> y vuelve a
 <details>
 <summary><b>El análisis da un error de clave o de cuota</b></summary>
 
-Revisa en **Configuración** que la clave esté bien pegada. Si el error habla de cuota o de pago (*quota*, *429*, *402*), tu clave ha llegado a su límite: espera un rato o revisa tu plan en <https://aistudio.google.com>.
+Comprueba el modelo, la clave y la cuota en la cuenta del proveedor elegido. Si solo falla el audio, revisa también el transcriptor y el tamaño y formato de la grabación.
 </details>
 
 <details>
 <summary><b>¿Puedo usarla sin internet?</b></summary>
 
-Puedes consultar, filtrar y exportar lo que ya está analizado. Para analizar entrevistas nuevas, traducir o usar el revisor hace falta internet, porque esas tareas las hace Gemini.
+Puedes consultar, filtrar y exportar a Word, Excel y PDF. Con los modelos y servicios locales ya instalados, también puedes analizar texto con Ollama y transcribir con Whisper local. Los proveedores remotos y Google Docs requieren conexión.
 </details>
 
 <details>
@@ -280,14 +291,14 @@ El listado usa alias. El original en `uploads/`, los metadatos y los textos anal
 
 ## Para desarrolladores
 
-Temalia usa React 19, Vite y Tailwind 4 en el navegador, y Express con SQLite (`better-sqlite3`) en el servidor. Gemini se llama con `@google/genai`.
+Temalia usa React 19, Vite y Tailwind 4 en el navegador, y Express con SQLite (`better-sqlite3`) en el servidor. Los adaptadores están en `ai.ts` y el catálogo en `src/providers.ts`.
 
 ```mermaid
 flowchart LR
-    UI["React + Vite<br/>src/"] -- "/api (cabecera X-Gemini-API-Key)" --> SV["Express<br/>server.ts"]
+    UI["React + Vite<br/>src/"] -- "/api (perfil por operación)" --> SV["Express<br/>server.ts"]
     SV --> DB[("SQLite<br/>db.ts → temalia.db")]
     SV --> EX["Exportaciones<br/>exportController.ts"]
-    SV --> GM["Gemini<br/>@google/genai"]
+    SV --> GM["ai.ts<br/>Gemini, Claude, Chat Completions y transcripción"]
     SV --> GD["Google Docs<br/>googleapis (OAuth)"]
 ```
 
@@ -300,7 +311,7 @@ npm run build        # versión de producción en dist/
 npm start            # ejecuta dist/server.cjs
 ```
 
-Variables opcionales en `.env.local` (mira `.env.example`): `GEMINI_API_KEY` como clave de reserva del servidor, `GOOGLE_CLIENT_ID` y `GOOGLE_CLIENT_SECRET` como credenciales de reserva de Google, y `APP_URL` si sirves la app en otra dirección. La clave del servidor nunca se envía al navegador.
+Variables opcionales en `.env.local` (mira `.env.example`): `TEMALIA_AI_BASES` para autorizar bases HTTPS personalizadas, `GEMINI_API_KEY` como clave de reserva exclusiva de Gemini, `GOOGLE_CLIENT_ID` y `GOOGLE_CLIENT_SECRET` como credenciales de reserva de Google, y `APP_URL` si sirves la app en otra dirección. La clave del servidor nunca se envía al navegador.
 
 ---
 

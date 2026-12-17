@@ -1,3 +1,5 @@
+import { activeProfile, postAI } from '../services/aiService';
+import { describe } from '../providers';
 import QuoteReview from './QuoteReview';
 import React, { useState, useEffect, useRef } from 'react';
 import { Loader2, Filter, LayoutDashboard, AlignLeft, User, Network, Download, FileText, FileSpreadsheet } from 'lucide-react';
@@ -15,14 +17,9 @@ function TranslatableQuote({ text }: { text: string }) {
   const handleTranslate = async () => {
     setTranslating(true);
     try {
-      const apiKey = localStorage.getItem('gemini_api_key')?.trim();
-      const res = await fetch("/api/translate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...(apiKey ? { 'X-Gemini-API-Key': apiKey } : {}) },
-        body: JSON.stringify({ text }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'No se pudo traducir.');
+      const ai = activeProfile();
+      if (!window.confirm('Se enviará la cita a ' + describe(ai) + ' para traducirla. ¿Continuar?')) return;
+      const data = await postAI('/api/translate', { ai, text });
       if (data.translatedText) {
         setTranslated(data.translatedText);
       }

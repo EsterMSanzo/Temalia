@@ -1,3 +1,5 @@
+import { activeProfile } from '../services/aiService';
+import { providers } from '../providers';
 import React, { useState } from 'react';
 import { LayoutDashboard, FileUp, ListFilter, BarChart3, Settings, Search, Plus, Trash2, Folder, X, Check, User } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
@@ -23,6 +25,16 @@ export default function Layout({
   onCreateProject,
   onDeleteProject
 }: LayoutProps) {
+  const [ai, setAI] = useState(activeProfile);
+  React.useEffect(() => {
+    const refresh = () => setAI(activeProfile());
+    window.addEventListener('temalia-ai', refresh);
+    window.addEventListener('storage', refresh);
+    return () => {
+      window.removeEventListener('temalia-ai', refresh);
+      window.removeEventListener('storage', refresh);
+    };
+  }, []);
   const navItems = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
     { id: 'upload', label: 'Nueva Entrevista', icon: FileUp },
@@ -77,10 +89,10 @@ export default function Layout({
         <div className="max-lg:w-1/5 lg:p-4 lg:border-t border-slate-800">
           <div className="hidden lg:block bg-indigo-900/40 p-3 rounded-lg border border-indigo-700/50">
             <div className="flex items-center gap-2 mb-1">
-              <div className="w-2 h-2 rounded-full bg-green-400 animate-pulse"></div>
-              <span className="text-xs font-semibold text-indigo-100 uppercase tracking-wider">Análisis con Gemini</span>
+              <div className="w-2 h-2 rounded-full bg-indigo-400"></div>
+              <span className="text-xs font-semibold text-indigo-100 uppercase tracking-wider">{providers[ai.provider].name}</span>
             </div>
-            <p className="text-[10px] text-indigo-300">Motor de análisis cualitativo listo</p>
+            <p className="text-[10px] text-indigo-300 break-all">{ai.model}</p>
           </div>
           
           <button 

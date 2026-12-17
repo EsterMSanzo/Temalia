@@ -1,6 +1,6 @@
 import type { Analysis, AnalisisTematico, AudioRange } from './src/types.ts';
 
-export const promptVersion = '1.2.1';
+export const promptVersion = '1.3.2';
 export class InvalidAnalysis extends Error {
   constructor() {
     super('El análisis está incompleto o tiene un formato incorrecto. Se conserva el análisis anterior.');

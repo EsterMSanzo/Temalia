@@ -175,6 +175,8 @@ export const exportToWord = async (req: Request, res: Response) => {
               }),
               new Paragraph({
                 text: analysisObj.provenance ? [
+                  analysisObj.provenance.provider,
+                  analysisObj.provenance.transcriber && 'Transcripción · ' + analysisObj.provenance.transcriber,
                   analysisObj.provenance.model || 'Importación manual',
                   analysisObj.provenance.promptVersion && 'Instrucciones ' + analysisObj.provenance.promptVersion,
                   analysisObj.provenance.savedAt
@@ -347,7 +349,9 @@ export const exportToExcel = async (req: Request, res: Response) => {
       { header: "País", key: "pais", width: 15 },
       { header: 'Modelo u origen', key: 'model', width: 30 },
       { header: 'Instrucciones', key: 'promptVersion', width: 18 },
-      { header: 'Análisis (UTC)', key: 'savedAt', width: 28 }
+      { header: 'Análisis (UTC)', key: 'savedAt', width: 28 },
+      { header: 'Proveedor', key: 'provider', width: 30 },
+      { header: 'Transcripción', key: 'transcriber', width: 36 }
     ];
     const interviewees = db.prepare(`
       SELECT name as alias, medio, cargo, linea_editorial, sexo, analysis, country_name(pais, country) as pais
@@ -358,7 +362,8 @@ export const exportToExcel = async (req: Request, res: Response) => {
       try { provenance = JSON.parse(analysis)?.provenance; } catch { /* Registro antiguo sin datos válidos. */ }
       entrevistadosSheet.addRow({
         ...participant, model: provenance ? provenance.model || 'Importación manual' : 'Sin registro',
-        promptVersion: provenance?.promptVersion, savedAt: provenance?.savedAt
+        promptVersion: provenance?.promptVersion, savedAt: provenance?.savedAt,
+        provider: provenance?.provider, transcriber: provenance?.transcriber
       });
     }
     entrevistadosSheet.getRow(1).font = { bold: true };

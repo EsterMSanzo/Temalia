@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 
 const dbPath = path.resolve('temalia.db');
 const legacyDbPath = path.resolve('ester.db');
-const schemaVersion = 4;
+const schemaVersion = 5;
 let db: Database.Database;
 export { db as default };
 
@@ -56,12 +56,20 @@ export function initDb() {
         UPDATE quotes SET review_key = lower(hex(randomblob(16)));
         CREATE UNIQUE INDEX quotes_review_key ON quotes(review_key);
       `);
-      db.exec(`
+      if (version < 4) db.exec(`
         ALTER TABLE quotes ADD COLUMN source_count INTEGER;
         ALTER TABLE quotes ADD COLUMN audio_range TEXT;
         ALTER TABLE quotes ADD COLUMN review_log TEXT NOT NULL DEFAULT '[]';
         UPDATE quotes SET review_log = json_array(json_object('at', reviewed_at, 'status', review_status))
           WHERE reviewed_at IS NOT NULL;
+      `);
+      db.exec(`
+        CREATE TABLE analysis_runs (
+          id TEXT PRIMARY KEY,
+          interview_id TEXT NOT NULL REFERENCES interviews(id) ON DELETE CASCADE,
+          result TEXT NOT NULL
+        );
+        CREATE INDEX analysis_runs_interview ON analysis_runs(interview_id);
       `);
       if ((db.pragma('foreign_key_check') as unknown[]).length) throw new Error('Hay citas sin entrevista.');
       db.pragma('user_version = ' + schemaVersion);

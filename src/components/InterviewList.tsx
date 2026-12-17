@@ -203,7 +203,7 @@ export default function InterviewList({ projectId, onRestored, interviews, onAna
                     <td className="px-6 py-4 text-right">
                       {interview.status === 'pending' && !interview.missingOriginal && !analyzingIds.has(interview.id) && (
                         <button
-                          title="Analizar con Gemini"
+                          title="Analizar entrevista"
                           onClick={(e) => { e.stopPropagation(); onAnalyze(interview.id); }}
                           className="p-1.5 bg-indigo-600 text-white rounded shadow-sm shadow-indigo-100 hover:bg-indigo-700 transition-all"
                         >

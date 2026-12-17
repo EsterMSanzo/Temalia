@@ -1,9 +1,8 @@
+import AISettings from './AISettings';
 import React, { useState, useEffect } from 'react';
-import { Key, ShieldCheck, Database, Check, Share2, Copy } from 'lucide-react';
+import { ShieldCheck, Database, Check, Share2, Copy } from 'lucide-react';
 
 export default function Settings() {
-  const [apiKey, setApiKey] = useState('');
-  const [saved, setSaved] = useState(false);
   const [googleClientId, setGoogleClientId] = useState('');
   const [googleClientSecret, setGoogleClientSecret] = useState('');
   const [googleSaved, setGoogleSaved] = useState(false);
@@ -11,8 +10,6 @@ export default function Settings() {
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
-    const stored = localStorage.getItem('gemini_api_key') || '';
-    setApiKey(stored);
     setGoogleClientId(localStorage.getItem('google_client_id') || '');
     setGoogleClientSecret(localStorage.getItem('google_client_secret') || '');
     fetch('/api/auth/google/redirect-uri')
@@ -38,12 +35,6 @@ export default function Settings() {
     }
   };
 
-  const handleSaveKey = () => {
-    localStorage.setItem('gemini_api_key', apiKey.trim());
-    setSaved(true);
-    setTimeout(() => setSaved(false), 3000);
-  };
-
   return (
     <div className="max-w-4xl mx-auto space-y-8 animate-in fade-in duration-300">
       <div className="border-b border-slate-200 pb-6">
@@ -51,57 +42,8 @@ export default function Settings() {
         <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mt-1">Gestión de API y Persistencia</p>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-        <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm space-y-6">
-          <h3 className="text-xs font-bold text-slate-400 uppercase tracking-widest flex items-center gap-2">
-            <Key className="w-4 h-4 text-indigo-500" />
-            Clave de Gemini
-          </h3>
-          
-          <div className="space-y-4">
-            <div className="p-4 bg-indigo-50 rounded-lg border border-indigo-100 italic text-slate-600 text-xs leading-relaxed">
-              Escribe aquí tu propia <strong>API Key de Gemini</strong>. Se guarda solo en este navegador y se envía al servidor de la app en cada análisis, sin guardarse allí.
-            </div>
-
-            <div className="space-y-2">
-              <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">Clave API de Gemini</label>
-              <div className="flex gap-2">
-                <input
-                  type="password"
-                  placeholder="AIzaSy..."
-                  value={apiKey}
-                  onChange={(e) => setApiKey(e.target.value)}
-                  className="flex-1 text-xs border border-slate-200 rounded-lg px-3 py-2 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 transition-all font-mono"
-                />
-                <button
-                  onClick={handleSaveKey}
-                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-lg transition-all flex items-center gap-1 shrink-0"
-                >
-                  {saved ? (
-                    <>
-                      <Check className="w-3 h-3" />
-                      Guardado
-                    </>
-                  ) : (
-                    'Guardar'
-                  )}
-                </button>
-              </div>
-            </div>
-            
-            <div className="flex items-center gap-3 pt-2">
-              <div className={`w-2 h-2 rounded-full ${apiKey ? 'bg-green-500 shadow-[0_0_8px_rgba(34,197,94,0.5)]' : 'bg-amber-500 shadow-[0_0_8px_rgba(245,158,11,0.5)]'}`} />
-              <span className="text-xs font-bold text-slate-700">
-                {apiKey ? 'Usando tu API Key de este navegador' : 'Usando la clave del servidor (.env), si existe'}
-              </span>
-            </div>
-
-            <p className="text-[10px] text-slate-500 leading-relaxed uppercase tracking-tight">
-              Si dejas este campo vacío, la aplicación usará la clave del archivo .env del ordenador donde se ejecuta la app.
-            </p>
-          </div>
-        </div>
-
+      <div className="space-y-6">
+        <AISettings />
         <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm space-y-6">
           <h3 className="text-xs font-bold text-slate-400 uppercase tracking-widest flex items-center gap-2">
             <Database className="w-4 h-4 text-rose-500" />
@@ -109,7 +51,7 @@ export default function Settings() {
           </h3>
           
           <div className="space-y-3 text-sm text-slate-600 leading-relaxed">
-            <p>Todo se guarda en la carpeta de la app, en este ordenador:</p>
+            <p>La carpeta de Temalia contiene los datos de investigación. Las preferencias de IA se guardan en este navegador.</p>
             <ul className="space-y-1">
               <li><code className="text-xs bg-slate-100 px-1.5 py-0.5 rounded">temalia.db</code>: proyectos, análisis y citas.</li>
               <li><code className="text-xs bg-slate-100 px-1.5 py-0.5 rounded">uploads/</code>: los archivos de las entrevistas.</li>
@@ -193,7 +135,7 @@ export default function Settings() {
           </div>
           <div>
             <h4 className="text-sm font-bold uppercase tracking-wide text-indigo-100">Privacidad del Investigador</h4>
-            <p className="text-[10px] text-slate-400 mt-1">Las entrevistas y la base de datos se guardan solo en este ordenador. Para analizarlas, su texto o audio se envía a Gemini (Google) con tu propia clave.</p>
+            <p className="text-[10px] text-slate-400 mt-1">Las entrevistas y la base de datos se guardan solo en este ordenador. Los servicios elegidos reciben los datos necesarios para cada operación. Revisa los destinos antes de enviar información identificativa.</p>
           </div>
         </div>
       </div>

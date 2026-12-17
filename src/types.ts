@@ -41,6 +41,8 @@ export interface AnalisisTematico {
 
 export interface Analysis {
   provenance?: {
+    provider?: string;
+    transcriber?: string;
     model: string | null;
     promptVersion: string | null;
     savedAt: string;

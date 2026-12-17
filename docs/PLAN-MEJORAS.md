@@ -1,6 +1,18 @@
-# Plan de mejoras de Temalia 1.0
+# Plan de mejoras de Temalia · 1.0 a 1.3.2
 
 Revisión del 17 de diciembre de 2026 sobre `release/temalia-1.0`, commit `16ee86c`. Se mantiene el uso local en Windows, el arranque con doble clic y la compatibilidad con los estudios existentes.
+
+## Entrega 1.3.2
+
+La [guía de IA](IA.md) detalla cómo configurar los servicios, qué reciben y cómo se comparan los resultados. El diagnóstico de la versión 1.0 se conserva debajo como referencia histórica.
+
+| Versión | Cambios incluidos |
+| --- | --- |
+| 1.3.0 | Perfiles por navegador para Gemini, OpenAI, Claude, DeepSeek, Mistral, OpenRouter y API compatible. Modelo editable, prueba de conexión, migración de la clave de Gemini y selección para análisis, revisor y traducción. |
+| 1.3.1 | Ollama y transcripción independiente con Gemini, OpenAI o Whisper local. Confirmación de destinos y autorización explícita de bases HTTPS personalizadas. |
+| 1.3.2 | Historial de versiones para comparar dos análisis, temas comunes y exclusivos, citas idénticas y descarga JSON. Procedencia en informes. SQLite 5 separa las comparaciones de las citas del estudio. |
+
+Las comprobaciones cubren la migración desde el esquema 4, los protocolos de los proveedores, el uso separado de claves y el mantenimiento del principal si falla una respuesta. Se emplean datos ficticios, adaptadores simulados y un servidor de prueba local. En Edge se verificaron la migración de preferencias, el uso de dos modelos, la descarga y el borrado de la alternativa. La disponibilidad, la calidad de las respuestas y los límites reales de cada cuenta requieren una comprobación con el servicio elegido.
 
 ## Avance de la versión 1.1
 

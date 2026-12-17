@@ -8,7 +8,7 @@ import Settings from './components/Settings';
 import Phase4Dashboard from './components/Phase4Dashboard';
 
 import { Interview, AppStats } from './types';
-import { analyzeInterview } from './services/geminiService';
+import { analyzeInterview } from './services/aiService';
 
 /**
  * Main application component.
@@ -153,7 +153,7 @@ export default function App() {
   };
 
   /**
-   * Orchestrates the Gemini-based analysis of an uploaded interview.
+   * Orchestrates the provider-based analysis of an uploaded interview.
    * @param id The interview database ID
    */
   const handleAnalyze = async (id: string) => {
@@ -162,11 +162,7 @@ export default function App() {
       const interview = interviews.find(i => i.id === id);
       if (!interview) return;
 
-      if (!window.confirm('Se enviarán a Gemini el ' + (interview.isAudio ? 'audio completo' : 'texto completo') +
-        ' y los metadatos de la entrevista. El alias no oculta los nombres que aparezcan en el contenido. ¿Continuar?')) return;
-
-      // The server runs Gemini and saves the result itself.
-      await analyzeInterview(interview);
+      if (!await analyzeInterview(interview)) return;
 
       await refreshProject();
     } catch (error: any) {
