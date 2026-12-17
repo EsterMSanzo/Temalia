@@ -6,3 +6,11 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Research data stays on this computer: never commit the database or the uploaded interviews
+temalia.db
+temalia.db-*
+ester.db
+ester.db-*
+*.sqlite
+uploads/

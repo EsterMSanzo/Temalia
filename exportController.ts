@@ -10,7 +10,7 @@ export const exportToWord = async (req: Request, res: Response) => {
     // Obtenemos todas las citas con sus metadatos aplicando filtros
     const projectId = (req.query.project_id || req.headers['x-project-id'] || 'default') as string;
     let sql = `
-      SELECT q.tema, q.cita, i.name as entrevistado_alias, i.medio
+      SELECT q.tema, q.cita, i.name as entrevistado_alias, i.medio, i.cargo
       FROM quotes q
       JOIN interviews i ON q.interview_id = i.id
       WHERE i.project_id = ?
@@ -408,11 +408,11 @@ export const exportToExcel = async (req: Request, res: Response) => {
     ];
 
     let intSql = `
-      SELECT name as alias, medio, cargo, linea_editorial, sexo, country as pais
+      SELECT name as alias, medio, cargo, linea_editorial, sexo, COALESCE(pais, country) as pais
       FROM interviews
-      WHERE status = 'analyzed'
+      WHERE status = 'analyzed' AND project_id = ?
     `;
-    const intParams: any[] = [];
+    const intParams: any[] = [projectId];
 
     if (pais) {
       intSql += ` AND (pais = ? OR country = ?)`;

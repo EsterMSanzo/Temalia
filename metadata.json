@@ -1,6 +1,11 @@
 {
-  "name": "SIAQ-AI",
+  "name": "Temalia",
   "description": "Plataforma avanzada de análisis cualitativo de entrevistas asistida por Inteligencia Artificial, diseñada para la investigación académica y tesis doctorales.",
   "requestFramePermissions": [],
-  "majorCapabilities": ["AI Analysis", "Document Processing", "Data Visualization", "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "majorCapabilities": [
+    "AI Analysis",
+    "Document Processing",
+    "Data Visualization",
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }

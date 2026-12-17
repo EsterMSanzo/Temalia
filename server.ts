@@ -3,6 +3,8 @@ import type { Request, Response } from "express";
 import { createServer as createViteServer } from "vite";
 import path from "path";
 import fs from "fs";
+import { randomUUID } from "crypto";
+import { exec } from "child_process";
 import multer from "multer";
 import mammoth from "mammoth";
 import dotenv from "dotenv";
@@ -11,38 +13,72 @@ const requireFunc = createRequire(process.cwd() + "/");
 const pdf = requireFunc("pdf-parse");
 
 import { google } from "googleapis";
-import { GoogleGenAI } from "@google/genai";
+import { GoogleGenAI, createPartFromUri } from "@google/genai";
 import db, { initDb } from "./db.ts";
 import { getQuotesByTheme, getComparativeAnalysis, getRelations, getAllThemes, getInterviewees } from "./analysisController.ts";
 import { exportToWord, exportToExcel } from "./exportController.ts";
 
-dotenv.config();
+dotenv.config({ path: [".env.local", ".env"] });
 
 const app = express();
 const PORT = 3000;
 const UPLOAD_DIR = path.join(process.cwd(), "uploads");
 
-// Google OAuth configuration
-const oauth2Client = new google.auth.OAuth2(
-  process.env.GOOGLE_CLIENT_ID,
-  process.env.GOOGLE_CLIENT_SECRET,
-  process.env.APP_URL ? `${process.env.APP_URL}/auth/google/callback` : "http://localhost:3000/auth/google/callback"
-);
+// Google only accepts localhost (not LAN IPs) as redirect, so Google Docs export works on the computer running the app.
+const GOOGLE_REDIRECT_URI = process.env.APP_URL ? `${process.env.APP_URL}/auth/google/callback` : `http://localhost:${PORT}/auth/google/callback`;
 
-// Session storage for tokens (simplified for demo)
-let userTokens: any = null;
+// Google sign-ins are kept per browser (cookie): each researcher uses the Client ID/Secret from their own Settings
+// and exports to their own account.
+// ponytail: kept in memory only, so everyone signs in again after the server restarts.
+type GoogleSession = { clientId: string; clientSecret: string; tokens?: any };
+const googleSessions = new Map<string, GoogleSession>();
+const SESSION_COOKIE = "temalia_sid";
+
+function googleClient(session: GoogleSession) {
+  return new google.auth.OAuth2(session.clientId, session.clientSecret, GOOGLE_REDIRECT_URI);
+}
+
+function getSessionId(req: Request): string | undefined {
+  const cookies = req.headers.cookie || "";
+  const match = cookies.split(";").map(c => c.trim()).find(c => c.startsWith(SESSION_COOKIE + "="));
+  return match ? decodeURIComponent(match.slice(SESSION_COOKIE.length + 1)) : undefined;
+}
+
+function ensureSessionId(req: Request, res: Response): string {
+  let sid = getSessionId(req);
+  if (!sid) {
+    sid = randomUUID();
+    res.setHeader("Set-Cookie", `${SESSION_COOKIE}=${sid}; Path=/; HttpOnly; SameSite=Lax`);
+  }
+  return sid;
+}
 
 // Auth Routes
+/** The exact redirect URI the researcher must register in Google Cloud (shown in Settings). */
+app.get("/api/auth/google/redirect-uri", (req, res) => {
+  res.json({ redirectUri: GOOGLE_REDIRECT_URI });
+});
+
 /**
  * Generates the Google OAuth2 consent screen URL and returns it to the client.
  */
 app.get("/api/auth/google/url", (req, res) => {
-  const url = oauth2Client.generateAuthUrl({
+  // Credentials typed in Settings win; the server's .env values are the fallback.
+  const clientId = req.header("X-Google-Client-Id")?.trim() || process.env.GOOGLE_CLIENT_ID?.trim();
+  const clientSecret = req.header("X-Google-Client-Secret")?.trim() || process.env.GOOGLE_CLIENT_SECRET?.trim();
+  if (!clientId || !clientSecret) {
+    return res.status(400).json({ error: "Google no está configurado: escribe tu Client ID y tu Client Secret en Ajustes." });
+  }
+  const sid = ensureSessionId(req, res);
+  const session: GoogleSession = { clientId, clientSecret };
+  googleSessions.set(sid, session);
+  const url = googleClient(session).generateAuthUrl({
     access_type: "offline",
     scope: [
       "https://www.googleapis.com/auth/documents",
       "https://www.googleapis.com/auth/drive.file"
     ],
+    state: sid,
   });
   res.json({ url });
 });
@@ -52,15 +88,20 @@ app.get("/api/auth/google/url", (req, res) => {
  * Exchanges the auth code for access tokens and sends a postMessage to the opening window.
  */
 app.get("/auth/google/callback", async (req, res) => {
-  const { code } = req.query;
+  const { code, state } = req.query;
+  const sid = getSessionId(req);
+  const session = sid ? googleSessions.get(sid) : undefined;
+  if (!sid || state !== sid || !session) {
+    return res.status(400).send("Sesión no válida. Vuelve a pulsar «Google Doc» en la app.");
+  }
   try {
-    const { tokens } = await oauth2Client.getToken(code as string);
-    userTokens = tokens;
+    const { tokens } = await googleClient(session).getToken(code as string);
+    session.tokens = tokens;
     res.send(`
       <html>
         <body>
           <script>
-            window.opener.postMessage({ type: 'OAUTH_AUTH_SUCCESS', service: 'google' }, '*');
+            window.opener.postMessage({ type: 'OAUTH_AUTH_SUCCESS', service: 'google' }, window.location.origin);
             window.close();
           </script>
           <p>Autenticación exitosa. Esta ventana se cerrará automáticamente.</p>
@@ -77,73 +118,63 @@ app.get("/auth/google/callback", async (req, res) => {
  * Requires the user to have authenticated via Google OAuth first.
  */
 app.post("/api/export/google-docs", async (req, res) => {
-  if (!userTokens) {
+  const sid = getSessionId(req);
+  const session = sid ? googleSessions.get(sid) : undefined;
+  if (!session?.tokens) {
     return res.status(401).json({ error: "No autenticado con Google" });
   }
 
   const { interviewId } = req.body;
   const interview: any = db.prepare('SELECT * FROM interviews WHERE id = ?').get(interviewId);
-  
+
   if (!interview || !interview.analysis) {
     return res.status(404).json({ error: "Entrevista o análisis no encontrado" });
   }
 
     const analysis = JSON.parse(interview.analysis);
     const dateFormatted = interview.date && interview.date.split('T')[0].split('-').reverse().join('/');
-    const headerText = `Entrevista: ${interview.name}\nMedio: ${interview.source}\nFecha: ${dateFormatted}\n\n`;
+    // interview.name is the alias ("Entrevistado N"); the real name is never exported.
+    const title = `REPORTE DE ANÁLISIS CUALITATIVO`;
+    const themes = Array.isArray(analysis.analisis_tematico) ? analysis.analisis_tematico : [];
+    const topQuotes = Array.isArray(analysis.topQuotes) ? analysis.topQuotes : [];
+    const body = [
+      `${title}\n`,
+      `Entrevista: ${interview.name}\nMedio: ${interview.medio || interview.source || 'Sin medio'}\nFecha: ${dateFormatted || 'Sin fecha'}\n`,
+      `RESUMEN EJECUTIVO\n${analysis.summary || 'Sin resumen'}\n`,
+      `TEMAS CLAVE\n${themes.map((t: any) => `- ${t.tema} (${(t.citas_textuales || []).length} citas)`).join('\n') || 'Sin temas'}\n`,
+      `CITAS DESTACADAS\n${topQuotes.map((q: any) => `"${q.text}" (${q.context})`).join('\n\n') || 'Sin citas'}\n`,
+    ].join('\n');
 
     try {
-      oauth2Client.setCredentials(userTokens);
-      const docs = google.docs({ version: "v1", auth: oauth2Client });
-      
+      // One client per request so two researchers exporting at once never swap accounts.
+      const auth = googleClient(session);
+      auth.setCredentials(session.tokens);
+      const docs = google.docs({ version: "v1", auth });
+
       // Create new document
       const docResponse = await docs.documents.create({
         requestBody: {
-          title: `Análisis Ester: ${interview.name}`,
+          title: `Análisis Temalia: ${interview.name}`,
         },
       });
 
       const documentId = docResponse.data.documentId;
 
-      // Add content to the document
+      // Insert everything at once, then style the title (index 1 is the start of a new doc's body)
       const requests = [
         {
           insertText: {
             location: { index: 1 },
-            text: `REPORTE DE ANÁLISIS CUALITATIVO\n\n`,
+            text: body,
           },
         },
         {
           updateTextStyle: {
-            range: { startIndex: 1, endIndex: 33 },
+            range: { startIndex: 1, endIndex: 1 + title.length },
             textStyle: { bold: true, fontSize: { magnitude: 18, unit: 'PT' } },
             fields: 'bold,fontSize',
           },
         },
-        {
-          insertText: {
-            location: { index: 33 },
-            text: headerText,
-          },
-        },
-        {
-          insertText: {
-            location: { index: 33 + headerText.length },
-            text: `RESUMEN EJECUTIVO\n${analysis.summary}\n\n`,
-          },
-        },
-        {
-          insertText: {
-            location: { index: 33 + headerText.length + `RESUMEN EJECUTIVO\n${analysis.summary}\n\n`.length },
-            text: `TEMAS CLAVE\n${analysis.themes.map((t: any) => `- ${t.name}: ${t.explanation}`).join('\n')}\n\n`,
-          },
-        },
-        {
-          insertText: {
-            location: { index: 33 + headerText.length + `RESUMEN EJECUTIVO\n${analysis.summary}\n\n`.length + `TEMAS CLAVE\n${analysis.themes.map((t: any) => `- ${t.name}: ${t.explanation}`).join('\n')}\n\n`.length },
-            text: `CITAS DESTACADAS\n${analysis.topQuotes.map((q: any) => `"${q.text}" (${q.context})`).join('\n\n')}\n\n`,
-          },
-        }
       ];
 
     await docs.documents.batchUpdate({
@@ -277,6 +308,64 @@ async function callGeminiWithRetryAndFallback(
   throw lastError || new Error("Failed to call Gemini API after trying multiple models and retrying.");
 }
 
+/** Extracts the full text of a document interview (PDF, DOCX or TXT). */
+async function extractText(interview: any): Promise<string> {
+  if (interview.mimetype === "application/vnd.openxmlformats-officedocument.wordprocessingml.document") {
+    return (await mammoth.extractRawText({ path: interview.file_path })).value;
+  }
+  if (interview.mimetype === "application/pdf") {
+    return (await pdf(fs.readFileSync(interview.file_path))).text;
+  }
+  return fs.readFileSync(interview.file_path, "utf-8");
+}
+
+// Browsers report audio types inconsistently, so the extension decides.
+// ponytail: Gemini documents WAV, MP3, AIFF, AAC, OGG and FLAC; .m4a/.webm may be refused by the model.
+const AUDIO_MIME: Record<string, string> = {
+  '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.m4a': 'audio/mp4',
+  '.aac': 'audio/aac', '.ogg': 'audio/ogg', '.webm': 'audio/webm'
+};
+
+/** Strips the real name out of extractedMetadata, applies the other detected metadata and stores the analysis and its quotes. */
+function saveAnalysis(interview: any, analysis: any) {
+  const meta = analysis.extractedMetadata || {};
+  // The real name lives only in real_name: it is never sent to the browser or exported.
+  const realName = typeof meta.name === 'string' && meta.name.trim() ? meta.name.trim() : (interview.real_name || null);
+  if (analysis.extractedMetadata) delete analysis.extractedMetadata.name;
+
+  let source = interview.source;
+  let country = interview.country;
+  let date = interview.date;
+  let textPreview = interview.text_preview;
+  if (meta.source && (source === "Desconocido" || !source)) source = meta.source;
+  if (meta.country && (country === "Desconocido" || !country)) country = meta.country;
+  if (meta.date && (!date || date.includes(new Date().toISOString().split('T')[0]))) date = meta.date;
+  if (typeof analysis.transcription === 'string') textPreview = analysis.transcription.substring(0, 500);
+
+  db.transaction(() => {
+    db.prepare(`
+      UPDATE interviews
+      SET analysis = ?, status = 'analyzed', source = ?, country = ?, date = ?, text_preview = ?, real_name = ?
+      WHERE id = ?
+    `).run(JSON.stringify(analysis), source, country, date, textPreview, realName, interview.id);
+
+    db.prepare(`DELETE FROM quotes WHERE interview_id = ?`).run(interview.id);
+
+    if (Array.isArray(analysis.analisis_tematico)) {
+      const insertQuote = db.prepare(`INSERT INTO quotes (interview_id, tema, cita) VALUES (?, ?, ?)`);
+      for (const item of analysis.analisis_tematico) {
+        if (item.tema && Array.isArray(item.citas_textuales)) {
+          for (const cita of item.citas_textuales) {
+            insertQuote.run(interview.id, item.tema, cita);
+          }
+        }
+      }
+    }
+  })();
+
+  return { id: interview.id, status: 'analyzed', analysis };
+}
+
 
 
 /**
@@ -290,16 +379,18 @@ app.get("/api/health", (req, res) => {
  * Validates the presence of the Gemini API key.
  */
 app.get("/api/test-gemini", async (req, res) => {
-  res.json({
-    hasKey: !!process.env.GEMINI_API_KEY,
-    length: process.env.GEMINI_API_KEY?.length || 0,
-    prefix: process.env.GEMINI_API_KEY ? process.env.GEMINI_API_KEY.substring(0, 5) : "none"
-  });
+  res.json({ hasKey: !!process.env.GEMINI_API_KEY });
 });
 
-app.get("/api/gemini-key", (req, res) => {
-  res.json({ apiKey: process.env.GEMINI_API_KEY || "" });
-});
+/** Key typed in Settings (sent per request) wins; the server's .env key is the fallback and never leaves the server. */
+function resolveGeminiKey(req: Request): string {
+  const clientApiKey = req.header('X-Gemini-API-Key')?.trim();
+  const apiKey = clientApiKey || process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) {
+    throw new Error("Falta la API key de Gemini: escríbela en Ajustes.");
+  }
+  return apiKey;
+}
 
 /**
  * Retrieves a list of all interviews, ordered by date descending.
@@ -308,7 +399,7 @@ app.get("/api/interviews", (req: Request, res: Response) => {
   try {
     const projectId = (req.query.project_id || req.headers['x-project-id'] || 'default') as string;
     const allInterviews = db.prepare('SELECT * FROM interviews WHERE project_id = ? ORDER BY date DESC').all(projectId);
-    const formattedInterviews = allInterviews.map((i: any) => ({
+    const formattedInterviews = allInterviews.map(({ real_name, ...i }: any) => ({
       ...i,
       originalName: i.original_name,
       filePath: i.file_path,
@@ -468,18 +559,11 @@ app.get("/api/interviews/:id/text", async (req: Request, res: Response) => {
   if (!interview) return res.status(404).json({ error: "Interview not found" });
 
   try {
-    let textForAnalysis = "";
-    if (interview.mimetype === "application/vnd.openxmlformats-officedocument.wordprocessingml.document") {
-      const result = await mammoth.extractRawText({ path: interview.file_path });
-      textForAnalysis = result.value;
-    } else if (interview.mimetype === "application/pdf") {
-      const dataBuffer = fs.readFileSync(interview.file_path);
-      const data = await pdf(dataBuffer);
-      textForAnalysis = data.text;
-    } else {
-      textForAnalysis = fs.readFileSync(interview.file_path, "utf-8");
+    if (interview.is_audio) {
+      const analysis = interview.analysis ? JSON.parse(interview.analysis) : null;
+      return res.json({ text: analysis?.transcription || "" });
     }
-    res.json({ text: textForAnalysis });
+    res.json({ text: await extractText(interview) });
   } catch (err: any) {
     console.error("Text extraction error:", err);
     res.status(500).json({ error: "Failed to extract text: " + err.message });
@@ -494,61 +578,11 @@ app.post("/api/interviews/:id/analysis", (req: Request, res: Response) => {
   const interview: any = db.prepare('SELECT * FROM interviews WHERE id = ?').get(req.params.id);
   if (!interview) return res.status(404).json({ error: "Interview not found" });
   
-  let analysis = req.body.analysis;
-  let status = 'analyzed';
-  let name = interview.name;
-  let source = interview.source;
-  let country = interview.country;
-  let date = interview.date;
-  let textPreview = interview.text_preview;
-  
-  // Auto-update metadata if better info is found
-  if (analysis.extractedMetadata) {
-    const meta = analysis.extractedMetadata;
-    
-    // update if metadata is generic or "Desconocido"
-    if (meta.name && (interview.name === "Desconocido" || interview.name === interview.original_name)) {
-      name = meta.name;
-    }
-    if (meta.source && (interview.source === "Desconocido" || !interview.source)) {
-      source = meta.source;
-    }
-    if (meta.country && (interview.country === "Desconocido" || !interview.country)) {
-      country = meta.country;
-    }
-    if (meta.date && (!interview.date || interview.date.includes(new Date().toISOString().split('T')[0]))) {
-       date = meta.date;
-    }
+  const analysis = req.body.analysis;
+  if (!analysis || typeof analysis !== 'object') {
+    return res.status(400).json({ error: "Missing analysis" });
   }
-
-  if (analysis.transcription) {
-    textPreview = analysis.transcription.substring(0, 500);
-  }
-
-  db.transaction(() => {
-    db.prepare(`
-      UPDATE interviews 
-      SET analysis = ?, status = ?, name = ?, source = ?, country = ?, date = ?, text_preview = ?
-      WHERE id = ?
-    `).run(JSON.stringify(analysis), status, name, source, country, date, textPreview, req.params.id);
-
-    // Clear old quotes for this interview
-    db.prepare(`DELETE FROM quotes WHERE interview_id = ?`).run(req.params.id);
-
-    // Insert new quotes
-    if (analysis.analisis_tematico && Array.isArray(analysis.analisis_tematico)) {
-      const insertQuote = db.prepare(`INSERT INTO quotes (interview_id, tema, cita) VALUES (?, ?, ?)`);
-      for (const item of analysis.analisis_tematico) {
-        if (item.tema && Array.isArray(item.citas_textuales)) {
-          for (const cita of item.citas_textuales) {
-            insertQuote.run(req.params.id, item.tema, cita);
-          }
-        }
-      }
-    }
-  })();
-  
-  res.json({ id: req.params.id, status, analysis });
+  res.json(saveAnalysis(interview, analysis));
 });
 
 /**
@@ -562,18 +596,9 @@ app.post("/api/interviews/:id/analyze", async (req: Request, res: Response) => {
   if (!interview) return res.status(404).json({ error: "Interview not found" });
 
   try {
-    // 1. Extract text
-    let textForAnalysis = "";
-    if (interview.mimetype === "application/vnd.openxmlformats-officedocument.wordprocessingml.document") {
-      const result = await mammoth.extractRawText({ path: interview.file_path });
-      textForAnalysis = result.value;
-    } else if (interview.mimetype === "application/pdf") {
-      const dataBuffer = fs.readFileSync(interview.file_path);
-      const data = await pdf(dataBuffer);
-      textForAnalysis = data.text;
-    } else {
-      textForAnalysis = fs.readFileSync(interview.file_path, "utf-8");
-    }
+    // 1. Extract text (audio goes to Gemini as a file and is transcribed there)
+    const isAudio = !!interview.is_audio;
+    const textForAnalysis = isAudio ? "" : await extractText(interview);
 
     // 2. Call Gemini API server-side
     const TEMAS_PERMITIDOS = [
@@ -601,6 +626,13 @@ app.post("/api/interviews/:id/analyze", async (req: Request, res: Response) => {
            ${TEMAS_PERMITIDOS.join(', ')}.
          - Solo si descubres un patrón clave que no encaja en los temas anteriores, puedes crear un "tema emergente", pero siempre prioriza la lista predefinida.
 
+      4. ANONIMATO (OBLIGATORIO):
+         - Nunca escribas el nombre real del entrevistado ni de otras personas privadas en "summary", "analisis_tematico", "topQuotes", "insights", "keywords" ni "transcription". Usa "el entrevistado" o "[nombre]" en su lugar.
+         - El nombre real solo puede aparecer en "extractedMetadata.name".
+${isAudio ? `
+      5. AUDIO:
+         - El material es una grabación de audio. Transcríbela completa en su idioma original en el campo "transcription" (respetando la regla de anonimato) y haz el análisis sobre esa transcripción.
+` : ''}
       Metadatos de entrada iniciales:
       Título: ${interview.name || 'Desconocido'}
       Fuente: ${interview.source || 'Desconocido'}
@@ -609,7 +641,8 @@ app.post("/api/interviews/:id/analyze", async (req: Request, res: Response) => {
       Devuelve un JSON estrictamente válido que coincida exactamente con la siguiente estructura:
       {
         "language": "es",
-        "originalLanguage": "idioma detectado (ej. italiano, español)",
+        "originalLanguage": "idioma detectado (ej. italiano, español)",${isAudio ? `
+        "transcription": "Transcripción completa del audio",` : ''}
         "summary": "Breve resumen cualitativo del contenido de la entrevista.",
         "analisis_tematico": [
           { 
@@ -646,24 +679,42 @@ app.post("/api/interviews/:id/analyze", async (req: Request, res: Response) => {
       IMPORTANTE: No incluyas texto fuera del JSON. Devuelve únicamente el JSON estructural.
     `;
 
-    const clientApiKey = req.header('X-Gemini-API-Key');
-    const apiKey = (clientApiKey && clientApiKey.trim() !== '') ? clientApiKey.trim() : process.env.GEMINI_API_KEY;
-    if (!apiKey || apiKey.trim() === '') {
-      throw new Error("No Gemini API key configured on server or provided in client settings.");
-    }
-
-    const ai = new GoogleGenAI({ apiKey });
-    const geminiRes = await callGeminiWithRetryAndFallback(ai, {
-      defaultModel: "gemini-3.5-flash",
-      contents: [
-        { text: systemPrompt },
-        { text: `TEXTO DE LA ENTREVISTA:\n${textForAnalysis}` }
-      ],
-      config: {
-        responseMimeType: "application/json",
-        temperature: 0
+    const ai = new GoogleGenAI({ apiKey: resolveGeminiKey(req) });
+    let uploadedFileName: string | undefined;
+    let geminiRes: any;
+    try {
+      let materialPart: any;
+      if (isAudio) {
+        const mimeType = AUDIO_MIME[path.extname(interview.original_name || interview.file_path).toLowerCase()] || interview.mimetype;
+        let file = await ai.files.upload({ file: interview.file_path, config: { mimeType } });
+        uploadedFileName = file.name;
+        // Audio is usually ready at once; wait up to ~60 s if Gemini is still processing it.
+        for (let i = 0; i < 30 && file.state === 'PROCESSING'; i++) {
+          await new Promise(resolve => setTimeout(resolve, 2000));
+          file = await ai.files.get({ name: file.name! });
+        }
+        if (file.state !== 'ACTIVE') {
+          throw new Error("Gemini no pudo procesar el archivo de audio.");
+        }
+        materialPart = createPartFromUri(file.uri!, file.mimeType!);
+      } else {
+        materialPart = { text: `TEXTO DE LA ENTREVISTA:\n${textForAnalysis}` };
       }
-    });
+
+      geminiRes = await callGeminiWithRetryAndFallback(ai, {
+        defaultModel: "gemini-3.5-flash",
+        contents: [{ text: systemPrompt }, materialPart],
+        config: {
+          responseMimeType: "application/json",
+          temperature: 0
+        }
+      });
+    } finally {
+      // Do not leave the recording stored on Google's side.
+      if (uploadedFileName) {
+        await ai.files.delete({ name: uploadedFileName }).catch((e: any) => console.error("Could not delete uploaded audio:", e?.message));
+      }
+    }
 
     if (!geminiRes.text) {
       throw new Error("No response from Gemini");
@@ -707,58 +758,7 @@ app.post("/api/interviews/:id/analyze", async (req: Request, res: Response) => {
       throw new Error(`Invalid JSON structure received from model: ${e.message}`);
     }
 
-    // Save/Insert into Database using transaction
-    let status = 'analyzed';
-    let name = interview.name;
-    let source = interview.source;
-    let country = interview.country;
-    let date = interview.date;
-    let textPreview = interview.text_preview;
-
-    if (analysis.extractedMetadata) {
-      const meta = analysis.extractedMetadata;
-      if (meta.name && (interview.name === "Desconocido" || interview.name === interview.original_name)) {
-        name = meta.name;
-      }
-      if (meta.source && (interview.source === "Desconocido" || !interview.source)) {
-        source = meta.source;
-      }
-      if (meta.country && (interview.country === "Desconocido" || !interview.country)) {
-        country = meta.country;
-      }
-      if (meta.date && (!interview.date || interview.date.includes(new Date().toISOString().split('T')[0]))) {
-        date = meta.date;
-      }
-    }
-
-    if (analysis.transcription) {
-      textPreview = analysis.transcription.substring(0, 500);
-    }
-
-    db.transaction(() => {
-      db.prepare(`
-        UPDATE interviews 
-        SET analysis = ?, status = ?, name = ?, source = ?, country = ?, date = ?, text_preview = ?
-        WHERE id = ?
-      `).run(JSON.stringify(analysis), status, name, source, country, date, textPreview, interviewId);
-
-      // Clear old quotes for this interview
-      db.prepare(`DELETE FROM quotes WHERE interview_id = ?`).run(interviewId);
-
-      // Insert new quotes
-      if (analysis.analisis_tematico && Array.isArray(analysis.analisis_tematico)) {
-        const insertQuote = db.prepare(`INSERT INTO quotes (interview_id, tema, cita) VALUES (?, ?, ?)`);
-        for (const item of analysis.analisis_tematico) {
-          if (item.tema && Array.isArray(item.citas_textuales)) {
-            for (const cita of item.citas_textuales) {
-              insertQuote.run(interviewId, item.tema, cita);
-            }
-          }
-        }
-      }
-    })();
-
-    res.json({ id: interviewId, status, analysis });
+    res.json(saveAnalysis(interview, analysis));
   } catch (error: any) {
     console.error("Server-side Analysis failed:", error);
     res.status(500).json({ error: error.message || "Failed to analyze interview on server" });
@@ -783,18 +783,12 @@ app.post("/api/interviews/:id/chat", async (req: Request, res: Response) => {
       ? JSON.parse(interview.analysis) : interview.analysis;
     
     const systemPrompt = `
-      Eres Ester, una IA experta en análisis cualitativo. Estás revisando la entrevista titulada "${interview.name || 'Desconocida'}".
+      Eres Temalia, una IA experta en análisis cualitativo. Estás revisando la entrevista titulada "${interview.name || 'Desconocida'}".
       Usa el análisis previo como contexto: ${JSON.stringify(analysisData?.summary || 'No hay resumen disponible')}
       Responde de forma profesional y periodística. Solo responde preguntas basadas en el contexto de la entrevista o el análisis cualitativo.
     `;
 
-    const clientApiKey = req.header('X-Gemini-API-Key');
-    const apiKey = (clientApiKey && clientApiKey.trim() !== '') ? clientApiKey.trim() : process.env.GEMINI_API_KEY;
-    if (!apiKey || apiKey.trim() === '') {
-      throw new Error("No Gemini API key configured on server or provided in client settings.");
-    }
-
-    const ai = new GoogleGenAI({ apiKey });
+    const ai = new GoogleGenAI({ apiKey: resolveGeminiKey(req) });
     const geminiRes = await callGeminiWithRetryAndFallback(ai, {
       defaultModel: "gemini-3.5-flash",
       contents: [
@@ -813,7 +807,28 @@ app.post("/api/interviews/:id/chat", async (req: Request, res: Response) => {
   }
 });
 
-app.put("/api/interviews/:id/metadata", (req: Request, res: Response) => {
+/**
+ * Translates one quote into Spanish (used by the "Traducir al español" button).
+ */
+app.post("/api/translate", async (req: Request, res: Response) => {
+  const { text } = req.body;
+  if (typeof text !== 'string' || !text.trim()) {
+    return res.status(400).json({ error: "Missing text" });
+  }
+  try {
+    const ai = new GoogleGenAI({ apiKey: resolveGeminiKey(req) });
+    const geminiRes = await callGeminiWithRetryAndFallback(ai, {
+      contents: [{ text: `Traduce al español el siguiente texto. Devuelve solo la traducción, sin comillas ni comentarios.\n\n${text}` }],
+      config: { temperature: 0 }
+    });
+    res.json({ translatedText: geminiRes.text.trim() });
+  } catch (error: any) {
+    console.error("Translate failed:", error);
+    res.status(500).json({ error: error.message || "No se pudo traducir" });
+  }
+});
+
+app.put("/api/interviews/:id/metadata",(req: Request, res: Response) => {
   const interview: any = db.prepare('SELECT * FROM interviews WHERE id = ?').get(req.params.id);
   if (!interview) return res.status(404).json({ error: "Interview not found" });
 
@@ -959,18 +974,20 @@ app.get("/api/stats", (req, res) => {
           lang = String(parsed.originalLanguage || parsed.language || '').toLowerCase();
         } catch (e) {}
       }
-      if (lang.includes('es') || lang.includes('cast') || lang.includes('span')) {
+      // Match from the start: "inglés", "francés" or "portugués" contain "es" but are not Spanish.
+      lang = lang.trim();
+      if (/^(es\b|espa|cast|span)/.test(lang)) {
         es++;
-      } else if (lang.includes('it') || lang.includes('ital')) {
+      } else if (/^(it\b|ital)/.test(lang)) {
         it++;
       }
 
       // Países
       const p = String(i.pais || i.country || '').trim().toLowerCase();
-      if (p.includes('ita') || p.includes('it')) {
+      if (/^(ita|it$)/.test(p)) {
         uniqueCountries.add('Italia');
         countryCounts['Italia'] = (countryCounts['Italia'] || 0) + 1;
-      } else if (p.includes('esp') || p.includes('spa') || p.includes('es') || p.includes('país') || p.includes('pais')) {
+      } else if (/^(esp|spa|es$)/.test(p)) {
         uniqueCountries.add('España');
         countryCounts['España'] = (countryCounts['España'] || 0) + 1;
       }
@@ -984,7 +1001,7 @@ app.get("/api/stats", (req, res) => {
       mediaCounts[m] = (mediaCounts[m] || 0) + 1;
     });
 
-    const countries = uniqueCountries.size > 0 ? uniqueCountries.size : 2;
+    const countries = uniqueCountries.size;
 
     const men = (db.prepare("SELECT COUNT(*) as count FROM interviews WHERE sexo = 'Hombre' AND project_id = ?").get(projectId) as any).count;
     const women = (db.prepare("SELECT COUNT(*) as count FROM interviews WHERE sexo = 'Mujer' AND project_id = ?").get(projectId) as any).count;
@@ -1031,7 +1048,7 @@ async function startServer() {
   
   if (process.env.NODE_ENV !== "production") {
     const httpServer = app.listen(PORT, "0.0.0.0", () => {
-      console.log(`Ester App running at http://localhost:${PORT}`);
+      console.log(`Temalia running at http://localhost:${PORT}`);
     });
 
     const isHmrDisabled = process.env.DISABLE_HMR === 'true';
@@ -1044,6 +1061,11 @@ async function startServer() {
       appType: "spa",
     });
     app.use(vite.middlewares);
+
+    // Set by "Iniciar Temalia.bat": open the app once the pages can actually be served.
+    if (process.env.TEMALIA_OPEN_BROWSER === "1") {
+      exec(`start "" http://localhost:${PORT}`);
+    }
   } else {
     const distPath = path.join(process.cwd(), "dist");
     app.use(express.static(distPath));
@@ -1052,7 +1074,7 @@ async function startServer() {
     });
     
     app.listen(PORT, "0.0.0.0", () => {
-      console.log(`Ester App running at http://localhost:${PORT}`);
+      console.log(`Temalia running at http://localhost:${PORT}`);
     });
   }
 }

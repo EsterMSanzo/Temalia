@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { LayoutDashboard, FileUp, ListFilter, BarChart3, Settings, Search, Plus, Trash2, Folder, X, Check } from 'lucide-react';
+import { LayoutDashboard, FileUp, ListFilter, BarChart3, Settings, Search, Plus, Trash2, Folder, X, Check, User } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 
 interface LayoutProps {
@@ -52,9 +52,9 @@ export default function Layout({
       <aside className="w-64 bg-slate-900 text-slate-300 flex flex-col border-r border-slate-800">
         <div className="p-6 flex items-center gap-3">
           <div className="w-8 h-8 bg-indigo-500 rounded flex items-center justify-center text-white font-bold text-xl">
-            S
+            T
           </div>
-          <h1 className="text-xl font-bold text-white tracking-tight">SIAQ-AI</h1>
+          <h1 className="text-xl font-bold text-white tracking-tight">Temalia</h1>
         </div>
 
         <nav className="flex-1 px-4 space-y-1">
@@ -78,7 +78,7 @@ export default function Layout({
           <div className="bg-indigo-900/40 p-3 rounded-lg border border-indigo-700/50">
             <div className="flex items-center gap-2 mb-1">
               <div className="w-2 h-2 rounded-full bg-green-400 animate-pulse"></div>
-              <span className="text-xs font-semibold text-indigo-100 uppercase tracking-wider">Gemini 2.0 Activo</span>
+              <span className="text-xs font-semibold text-indigo-100 uppercase tracking-wider">Análisis con Gemini</span>
             </div>
             <p className="text-[10px] text-indigo-300">Motor de análisis cualitativo listo</p>
           </div>
@@ -147,7 +147,7 @@ export default function Layout({
                 className="w-full pl-9 pr-4 py-1.5 bg-slate-50 border border-slate-200 rounded text-xs focus:ring-1 focus:ring-indigo-500 transition-all outline-none"
               />
             </div>
-            <div className="w-8 h-8 rounded-full bg-slate-200 border border-slate-300 shadow-inner flex items-center justify-center text-[10px] font-bold text-slate-500">LV</div>
+            <div className="w-8 h-8 rounded-full bg-slate-200 border border-slate-300 shadow-inner flex items-center justify-center text-slate-500" aria-label="Investigador"><User className="w-4 h-4" /></div>
           </div>
         </header>
 

@@ -38,7 +38,7 @@ export async function analyzeInterview(interview: Interview): Promise<Analysis> 
 }
 
 /**
- * Sends a request to the backend to run context-bound chat conversation with Ester.
+ * Sends a request to the backend to run context-bound chat conversation with Temalia.
  * 
  * @param interview - The interview context
  * @param messages - Chat history

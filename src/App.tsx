@@ -156,30 +156,14 @@ export default function App() {
       const interview = interviews.find(i => i.id === id);
       if (!interview) return;
 
-      // 1. Fetch file/text content from backend or let the service do it
-      // The current geminiService internally calls `/api/interviews/${id}/text` 
-      // so we don't strictly need the file blob for analysis anymore, but we'll 
-      // pass undefined or the blob if required by `analyzeInterview`.
-      
-      // 2. Run Gemini analysis client-side (this sends data directly to Gemini)
-      const analysis = await analyzeInterview(interview);
+      // The server runs Gemini and saves the result itself.
+      await analyzeInterview(interview);
 
-      // 3. Send results back to backend to update the database
-      const saveResponse = await fetch(`/api/interviews/${id}/analysis`, {
-        method: 'POST',
-        headers: { 
-          'Content-Type': 'application/json',
-          'x-project-id': currentProjectId
-        },
-        body: JSON.stringify({ analysis }),
-      });
-
-      if (!saveResponse.ok) throw new Error('Analysis failed to save');
-      
       await fetchInterviews();
       await fetchStats();
-    } catch (error) {
+    } catch (error: any) {
       console.error('Analysis failed:', error);
+      alert(`No se pudo analizar la entrevista: ${error.message || 'error desconocido'}`);
     } finally {
       setAnalyzingIds(prev => {
         const next = new Set(prev);

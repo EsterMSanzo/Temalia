@@ -24,7 +24,7 @@ import {
   BarChart, Bar, XAxis, YAxis, Tooltip, Cell
 } from 'recharts';
 import { chatAboutInterview } from '../services/geminiService';
-import html2canvas from 'html2canvas';
+import html2canvas from 'html2canvas-pro';
 import { jsPDF } from 'jspdf';
 import ThemeQuotesViewer from './ThemeQuotesViewer';
 
@@ -51,7 +51,7 @@ export default function AnalysisView({ interview, onBack }: AnalysisViewProps) {
 
   useEffect(() => {
     const handleOAuthMessage = (event: MessageEvent) => {
-      if (event.data?.type === 'OAUTH_AUTH_SUCCESS' && event.data?.service === 'google') {
+      if (event.origin === window.location.origin && event.data?.type === 'OAUTH_AUTH_SUCCESS' && event.data?.service === 'google') {
         handleExportGoogleDoc();
       }
     };
@@ -60,6 +60,11 @@ export default function AnalysisView({ interview, onBack }: AnalysisViewProps) {
   }, []);
 
   const handleExportGoogleDoc = async () => {
+    // Google only redirects back to localhost, so the sign-in cannot finish from another PC on the network.
+    if (!['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname)) {
+      alert('La exportación a Google Docs solo funciona en el ordenador donde se ejecuta la app (Google no permite volver a una dirección de red). Desde aquí puedes exportar a Word o PDF.');
+      return;
+    }
     setIsExportingDoc(true);
     setDocUrl(null);
     try {
@@ -71,19 +76,28 @@ export default function AnalysisView({ interview, onBack }: AnalysisViewProps) {
 
       if (response.status === 401) {
         // Need to authenticate
-        const authUrlRes = await fetch('/api/auth/google/url');
-        const { url } = await authUrlRes.json();
-        window.open(url, 'google_auth', 'width=600,height=700');
+        const clientId = localStorage.getItem('google_client_id')?.trim();
+        const clientSecret = localStorage.getItem('google_client_secret')?.trim();
+        const authUrlRes = await fetch('/api/auth/google/url', {
+          headers: {
+            ...(clientId ? { 'X-Google-Client-Id': clientId } : {}),
+            ...(clientSecret ? { 'X-Google-Client-Secret': clientSecret } : {})
+          }
+        });
+        const authData = await authUrlRes.json();
+        if (!authUrlRes.ok) throw new Error(authData.error || 'No se pudo iniciar sesión con Google.');
+        window.open(authData.url, 'google_auth', 'width=600,height=700');
         return;
       }
 
-      if (!response.ok) throw new Error('Export to Google Docs failed');
-      
-      const { url } = await response.json();
-      setDocUrl(url);
-      window.open(url, '_blank');
-    } catch (error) {
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || 'No se pudo exportar a Google Docs.');
+
+      setDocUrl(data.url);
+      window.open(data.url, '_blank');
+    } catch (error: any) {
       console.error('Export failed:', error);
+      alert(error.message || 'No se pudo exportar a Google Docs.');
     } finally {
       setIsExportingDoc(false);
     }
@@ -111,9 +125,10 @@ export default function AnalysisView({ interview, onBack }: AnalysisViewProps) {
       });
       
       pdf.addImage(imgData, 'PNG', 0, 0, canvas.width / 2, canvas.height / 2);
-      pdf.save(`Ester_Analisis_${interview.name.replace(/\s+/g, '_')}.pdf`);
-    } catch (error) {
+      pdf.save(`Temalia_Analisis_${interview.name.replace(/\s+/g, '_')}.pdf`);
+    } catch (error: any) {
       console.error('Error generating PDF:', error);
+      alert(`No se pudo generar el PDF: ${error?.message || 'error desconocido'}`);
     } finally {
       setIsExporting(false);
     }
@@ -130,8 +145,9 @@ export default function AnalysisView({ interview, onBack }: AnalysisViewProps) {
     try {
       const response = await chatAboutInterview(interview, newMessages);
       setChatMessages([...newMessages, { role: 'model' as const, content: response }]);
-    } catch (error) {
+    } catch (error: any) {
       console.error('Chat failed:', error);
+      setChatMessages([...newMessages, { role: 'model' as const, content: `⚠️ ${error.message || 'Error al procesar el chat.'}` }]);
     } finally {
       setIsTyping(false);
     }
@@ -140,7 +156,11 @@ export default function AnalysisView({ interview, onBack }: AnalysisViewProps) {
   const analysis = interview.analysis;
   if (!analysis) return null;
 
-  const sentimentColor = analysis.sentiment.score > 0 ? '#10b981' : analysis.sentiment.score < 0 ? '#ef4444' : '#64748b';
+  // `language` is always "es" (the analysis is written in Spanish); the interview's own language is originalLanguage.
+  const originalLanguage = String(analysis.originalLanguage || interview.idioma_original || 'Desconocido');
+  const isItalian = /^it/i.test(originalLanguage);
+
+  const sentimentColor =analysis.sentiment.score > 0 ? '#10b981' : analysis.sentiment.score < 0 ? '#ef4444' : '#64748b';
 
   return (
     <div className="space-y-8 animate-in fade-in slide-in-from-left-4 duration-300" ref={reportRef}>
@@ -155,8 +175,8 @@ export default function AnalysisView({ interview, onBack }: AnalysisViewProps) {
           <div>
             <div className="flex items-center gap-3">
               <h2 className="text-xl font-bold text-slate-800 tracking-tight">{interview.name}</h2>
-              <span className={`px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-widest ${analysis.language === 'it' ? 'bg-green-50 text-green-700 border border-green-100' : 'bg-red-50 text-red-700 border border-red-100'}`}>
-                {analysis.language === 'it' ? 'Italiano' : 'Español'}
+              <span className={`px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-widest ${isItalian ? 'bg-green-50 text-green-700 border border-green-100' : 'bg-red-50 text-red-700 border border-red-100'}`}>
+                {originalLanguage}
               </span>
             </div>
             <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mt-1">
@@ -190,7 +210,7 @@ export default function AnalysisView({ interview, onBack }: AnalysisViewProps) {
              }`}
            >
              <MessageSquareQuote className="w-4 h-4" />
-             {showChat ? 'Cerrar Revisor' : 'Consultar con Ester'}
+             {showChat ? 'Cerrar Revisor' : 'Consultar con Temalia'}
            </button>
            <span className="text-[10px] font-bold text-slate-400 uppercase ml-4">
              {interview.date && interview.date.split('T')[0].split('-').reverse().join('/')}
@@ -204,7 +224,7 @@ export default function AnalysisView({ interview, onBack }: AnalysisViewProps) {
             <div className="flex items-center gap-3">
               <div className="w-8 h-8 bg-indigo-500 rounded flex items-center justify-center text-white font-bold text-sm">E</div>
               <div>
-                <h4 className="text-white text-xs font-bold uppercase tracking-widest">Revisor Inteligente Ester</h4>
+                <h4 className="text-white text-xs font-bold uppercase tracking-widest">Revisor Inteligente Temalia</h4>
                 <p className="text-[10px] text-indigo-300">Respondiendo sobre: {interview.name}</p>
               </div>
             </div>

@@ -3,7 +3,7 @@ import { Loader2, Filter, LayoutDashboard, AlignLeft, User, Network, Download, F
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, Cell, Legend, PieChart, Pie, ScatterChart, Scatter, ReferenceLine, LabelList } from 'recharts';
 import * as d3 from 'd3';
 import jsPDF from 'jspdf';
-import html2canvas from 'html2canvas';
+import html2canvas from 'html2canvas-pro';
 
 type ViewMode = 'dashboard' | 'theme' | 'interviewee' | 'network';
 
@@ -14,17 +14,20 @@ function TranslatableQuote({ text }: { text: string }) {
   const handleTranslate = async () => {
     setTranslating(true);
     try {
+      const apiKey = localStorage.getItem('gemini_api_key')?.trim();
       const res = await fetch("/api/translate", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...(apiKey ? { 'X-Gemini-API-Key': apiKey } : {}) },
         body: JSON.stringify({ text }),
       });
       const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'No se pudo traducir.');
       if (data.translatedText) {
         setTranslated(data.translatedText);
       }
-    } catch (e) {
+    } catch (e: any) {
       console.error(e);
+      alert(e.message || 'No se pudo traducir.');
     } finally {
       setTranslating(false);
     }
@@ -207,12 +210,19 @@ export default function Phase4Dashboard({ currentProjectId = 'default' }: Phase4
       });
 
       const pdfWidth = pdf.internal.pageSize.getWidth();
+      const pageHeight = pdf.internal.pageSize.getHeight();
       const pdfHeight = (canvas.height * pdfWidth) / canvas.width;
 
-      pdf.addImage(imgData, 'PNG', 0, 0, pdfWidth, pdfHeight);
+      // The view is taller than one A4 page: place the same image shifted up on each new page.
+      // The alias makes jsPDF store the image once instead of once per page (MBs smaller).
+      for (let y = 0; y < pdfHeight; y += pageHeight) {
+        if (y > 0) pdf.addPage();
+        pdf.addImage(imgData, 'PNG', 0, -y, pdfWidth, pdfHeight, 'dashboard', 'FAST');
+      }
       pdf.save('dashboard_analysis.pdf');
-    } catch (e) {
+    } catch (e: any) {
       console.error(e);
+      alert(`No se pudo generar el PDF: ${e?.message || 'error desconocido'}`);
     } finally {
       setLoading(false);
     }

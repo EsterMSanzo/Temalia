@@ -1,7 +1,14 @@
 import Database from 'better-sqlite3';
 import path from 'path';
+import fs from 'fs';
 
-const dbPath = path.join(process.cwd(), 'ester.db');
+const dbPath = path.join(process.cwd(), 'temalia.db');
+// Earlier versions called the database ester.db: keep the researcher's data when upgrading.
+const legacyDbPath = path.join(process.cwd(), 'ester.db');
+if (!fs.existsSync(dbPath) && fs.existsSync(legacyDbPath)) {
+  fs.renameSync(legacyDbPath, dbPath);
+  console.log('Renamed legacy database ester.db to temalia.db');
+}
 let db: any;
 try {
   console.log('Attempting to open database at', dbPath);
@@ -85,6 +92,22 @@ export function initDb() {
   try { db.prepare('ALTER TABLE interviews ADD COLUMN tipo_medio TEXT').run(); } catch(e) { /* Column might exist */ }
   try { db.prepare('ALTER TABLE interviews ADD COLUMN sexo TEXT').run(); } catch(e) { /* Column might exist */ }
   try { db.prepare('ALTER TABLE interviews ADD COLUMN project_id TEXT').run(); } catch(e) { /* Column might exist */ }
+  try { db.prepare('ALTER TABLE interviews ADD COLUMN real_name TEXT').run(); } catch(e) { /* Column might exist */ }
+
+  // Older analyses kept the real name inside the analysis JSON, which is sent to the browser: move it to real_name.
+  const withAnalysis = db.prepare("SELECT id, analysis, real_name FROM interviews WHERE analysis LIKE '%\"extractedMetadata\"%'").all() as any[];
+  const moveName = db.prepare('UPDATE interviews SET analysis = ?, real_name = ? WHERE id = ?');
+  for (const row of withAnalysis) {
+    try {
+      const analysis = JSON.parse(row.analysis);
+      const name = analysis?.extractedMetadata?.name;
+      if (name === undefined) continue;
+      delete analysis.extractedMetadata.name;
+      moveName.run(JSON.stringify(analysis), row.real_name || name || null, row.id);
+    } catch (e) {
+      console.error("Could not migrate real name for interview", row.id, e);
+    }
+  }
 
   // Asegurar la existencia de al menos un proyecto predeterminado
   try {
