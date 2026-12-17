@@ -27,7 +27,7 @@ La app funciona **en tu propio ordenador**. No hay ningún servidor central ni c
 - [Tus datos son tuyos](#tus-datos-son-tuyos)
 - [Instalación en 3 pasos](#instalación-en-3-pasos)
 - [Cómo se usa](#cómo-se-usa)
-- [Trabajar en grupo en la misma red](#trabajar-en-grupo-en-la-misma-red)
+- [Acceso local](#acceso-local)
 - [Exportar a Google Docs (opcional)](#exportar-a-google-docs-opcional)
 - [Copias de seguridad](#copias-de-seguridad)
 - [Preguntas frecuentes](#preguntas-frecuentes)
@@ -41,7 +41,7 @@ La app funciona **en tu propio ordenador**. No hay ningún servidor central ni c
 |---|---|
 | 📄 **Entrevistas en texto y audio** | Acepta `.txt`, `.pdf`, `.docx`, `.mp3` y `.wav`. Los audios se transcriben solos. |
 | 🧩 **Análisis temático** | Gemini detecta los temas y extrae las citas literales que los sostienen. |
-| 🕵️ **Anonimato** | El nombre real del entrevistado se guarda aparte y no aparece en ninguna pantalla ni exportación: cada persona es «Entrevistado 1», «Entrevistado 2»… |
+| 🕵️ **Seudonimización** | Cada participante recibe un alias dentro del proyecto. Revisa las citas, el resumen y las transcripciones por si contienen datos identificativos. |
 | 🔎 **Comparación cruzada** | Filtra por país, medio, cargo, línea editorial o género, y compara España e Italia tema por tema. |
 | 🕸️ **Mapa de relaciones** | Un grafo muestra qué entrevistados hablan de qué temas. |
 | 💬 **Revisor** | Pregunta a la IA sobre una entrevista concreta («¿qué dice sobre la ética?»). |
@@ -84,9 +84,9 @@ flowchart LR
     G -- "temas, citas, resumen" --> A
 ```
 
-- **No hay cuentas ni contraseñas.** Nadie más puede entrar en tu base de datos.
+- **Acceso local.** No hay contraseña. Protege tu sesión de Windows y limita el acceso a la carpeta y a las copias.
 - **Tu clave de Gemini se queda en tu navegador.** Se envía a Temalia solo para lanzar cada análisis; Temalia no la guarda ni la escribe en ningún archivo.
-- **Los nombres reales no se muestran.** La IA los detecta, la app los aparta en una columna que ninguna pantalla ni exportación enseña, y en su lugar usa «Entrevistado N».
+- **Identidad.** El nombre detectado se guarda en una columna separada. Los originales y el texto libre pueden identificar a las personas. Revisa el contenido antes de enviarlo a Gemini y de compartir informes.
 
 > [!IMPORTANT]
 > Gemini es un servicio de Google: el contenido que analizas pasa por sus servidores. Revisa las [condiciones de la API de Gemini](https://ai.google.dev/gemini-api/terms) y lo que te exija tu comité de ética antes de subir entrevistas reales. Si usas la clave gratuita, Google puede usar ese contenido para mejorar sus productos; con una clave de pago, no.
@@ -125,7 +125,7 @@ flowchart LR
 Se abre una ventana negra: déjala abierta mientras usas la app. **Para cerrar Temalia, cierra esa ventana.**
 
 - La primera vez tarda unos minutos, porque descarga lo que la app necesita. Las siguientes veces arranca en segundos.
-- Si Windows pregunta si permites el acceso a la red, acepta solo **redes privadas**.
+- No hace falta permitir conexiones entrantes desde otras redes.
 - Si Temalia ya estaba abierta, el doble clic solo vuelve a abrir el navegador.
 
 <details>
@@ -171,33 +171,42 @@ flowchart LR
 
 ---
 
-## Trabajar en grupo en la misma red
+## Revisión de citas en la versión 1.2
 
-Un grupo de investigación puede compartir una misma instancia dentro de una red privada (la de la universidad o la del despacho):
+1. En **Entrevistas**, abre un análisis y despliega un tema. También puedes ir a **Informes → Lectura por Tema** o **Ficha de Entrevistado**.
+2. Pulsa **Revisar fuente** para ver el fragmento en contexto. Puede contener datos identificativos. Temalia lo consulta localmente y lo excluye de la captura de PDF. Las citas y los demás textos del informe siguen requiriendo revisión.
+3. En una grabación, la comparación usa la transcripción. Si hay una marca de tiempo, pulsa **Escuchar fragmento**. Para añadirla o corregirla, abre **Añadir marca** o **Ajustar marca**. Escribe el inicio y el fin en segundos o mueve el reproductor y pulsa **Usar posición actual** en cada campo. Termina con **Guardar marca**.
+4. Selecciona **Confirmar cita**, **Marcar en duda** o **Dejar pendiente**. Word y Excel incluyen el estado de cada cita temática. Excel añade la fuente y la fecha de revisión en UTC.
 
-```mermaid
-flowchart TB
-    subgraph RED["🏠 Red privada"]
-        H["🖥️ Ordenador anfitrión<br/>ejecuta Temalia y guarda<br/>la base de datos"]
-        P1["💻 Investigador/a 2<br/>navegador"]
-        P2["💻 Investigador/a 3<br/>navegador"]
-        P1 -- "http://IP-del-anfitrión:3000" --> H
-        P2 -- "http://IP-del-anfitrión:3000" --> H
-    end
+La coincidencia automática solo normaliza espacios y saltos de línea. Conserva acentos, puntuación e idioma. Si hay varias coincidencias, usa **Anterior** y **Siguiente**. Al guardar la revisión o una marca manual, la aplicación recuerda la aparición seleccionada. Cambiar de aparición solo mueve el contexto de la transcripción. Comprueba el intervalo de audio antes de guardar. Una traducción, un nombre sustituido o una frase recortada pueden producir un resultado sin coincidencia. El cotejo automático nunca confirma una cita por sí solo.
+
+En los análisis nuevos se solicitan intervalos estimados a Gemini. El reproductor distingue las estimaciones de IA de las marcas importadas o manuales. Las estimaciones pueden faltar o ser inexactas. Si superan la duración que detecta el navegador, el reproductor pide corregirlas. Puedes añadir marcas a grabaciones anteriores sin volver a analizarlas.
+
+**Historial de la cita** muestra las decisiones y las correcciones manuales con su fecha. No identifica al revisor. Tras una actualización solo se puede recuperar la última decisión que la versión anterior guardó con fecha. Si se repite el análisis, las citas idénticas del mismo tema conservan el historial cuando la fuente sigue siendo la misma. Las citas que desaparecen del análisis pierden su historial. Conserva una copia de seguridad antes de reemplazar un análisis.
+
+Word y Excel incluyen el intervalo, su origen y la aparición guardada cuando están disponibles. Excel expresa el inicio y el fin en segundos. Ambos informes incluyen la procedencia del análisis. El historial completo queda en la base local.
+
+El análisis registra el modelo utilizado, la versión de instrucciones y la fecha de guardado. Las importaciones manuales se identifican por separado. Los análisis anteriores conservan sus citas sin inventar datos históricos. Una respuesta incompleta se rechaza antes de sustituir el análisis. Una lista temática vacía es válida si el resto del análisis está completo.
+
+Los gráficos y la hoja **Frecuencia Temas** distinguen el número de citas del número de participantes por tema. Se cuenta cada entrevista una vez por tema, aunque contenga varias citas. Si una persona aparece en entrevistas distintas, cuenta una vez por entrevista. Los totales incluyen las citas pendientes y en duda.
+
+## Acceso local
+
+Abre <http://localhost:3000> en el ordenador que ejecuta Temalia. Esta versión solo escucha en 127.0.0.1. La base de datos, la administración y los originales quedan en el equipo anfitrión.
+
+### Compartir informes revisados en modo de lectura
+
+El comando opcional de abajo inicia un servidor HTTPS independiente para los archivos que indiques. No se inicia con el doble clic. Antes de usarlo, revisa las citas, los nombres y los metadatos de cada informe. Quienes reciban acceso podrán descargar y conservar una copia.
+
+1. Prepara un certificado TLS válido para la IP privada del equipo y de confianza para los lectores. Guarda el certificado y su clave fuera del repositorio. Si el navegador muestra un aviso de certificado, corrige la configuración antes de continuar.
+2. En la carpeta de Temalia ejecuta el comando con tu IP y tus rutas. Puedes indicar hasta un archivo por formato (PDF, DOCX y XLSX).
+
+```powershell
+npm run compartir -- 192.168.1.20 "C:\TLS\certificado.pem" "C:\TLS\clave.pem" "C:\Informes\revisado.pdf"
 ```
 
-1. Una persona arranca Temalia en su ordenador, el **anfitrión**.
-2. Busca la dirección IP del anfitrión: en Windows, escribe `ipconfig` en una terminal y copia la **Dirección IPv4** (algo como `192.168.1.20`).
-3. El resto abre en su navegador `http://192.168.1.20:3000`, con esa IP.
-
-> [!WARNING]
-> Temalia no tiene contraseña: **cualquiera conectado a esa red puede ver los proyectos**. Úsala así solo en redes de confianza, nunca en una wifi pública. Si trabajas sola o solo, no hace falta hacer nada: al cerrar la ventana nadie puede entrar.
-
-- Todos ven y editan **los mismos proyectos**, que se guardan en el ordenador anfitrión.
-- Cada persona escribe **su propia clave de Gemini** en su navegador: los análisis que lance se cobran a su clave.
-- La exportación a Google Docs solo funciona en el ordenador anfitrión (lo explica el apartado siguiente).
-
----
+3. La terminal muestra la dirección en el puerto 3443, el usuario **lector** y una contraseña aleatoria. Comunica la contraseña por un canal privado. La misma contraseña da acceso a todos los informes seleccionados durante esa sesión.
+4. Pulsa **Ctrl+C** para terminar. Si cambias un informe, detén la sesión y vuelve a iniciarla para compartir la versión revisada. Cada inicio cambia la contraseña. Las copias descargadas siguen en los dispositivos de los lectores.
 
 ## Exportar a Google Docs (opcional)
 
@@ -212,8 +221,7 @@ Word, Excel y PDF funcionan sin configurar nada. Google Docs necesita que cada i
 
 El documento se crea en **tu** Google Drive. Las credenciales se quedan en tu navegador.
 
-> [!NOTE]
-> Google solo acepta volver a `localhost`, nunca a una IP de red como `192.168.1.20`. Por eso, en grupo, la exportación a Google Docs solo funciona en el ordenador anfitrión. Los demás pueden exportar a Word, Excel o PDF.
+> Abre Temalia desde localhost para iniciar sesión en Google.
 
 ---
 
@@ -227,6 +235,10 @@ Todo está dentro de la carpeta de Temalia:
 | Archivos originales de las entrevistas | `uploads/` |
 
 Para hacer una copia, **cierra Temalia** y copia esos dos elementos a otro disco. Para restaurarla, vuelve a ponerlos en la carpeta.
+
+Al actualizar desde Ester, conserva también el archivo ester.db. Si falta temalia.db, el primer arranque crea una copia de ester.db y migra los registros sin cambiar la base antigua. Si ya hay una temalia.db anterior a esta migración, se guarda una copia temalia.db.before-… junto a ella. Las copias contienen datos personales y no incluyen los originales.
+
+La migración cambia los identificadores internos y mantiene los alias y las citas. Si ves «Alias repetido», revisa los metadatos de ambas entrevistas antes de editar el alias. Si falta un original, en **Entrevistas → Vincular archivo** selecciona una copia del mismo formato y contenido. Temalia comprueba su huella SHA-256 cuando dispone de ella. Si el archivo ya faltaba durante la migración, verifica a quién pertenece antes de confirmar. La vinculación conserva el alias, las citas y el análisis. También puedes cerrar Temalia y restaurar la carpeta uploads completa de la misma copia. La aplicación solo busca archivos en su propia carpeta. Los PDF escaneados requieren OCR previo.
 
 Para actualizar Temalia a una versión nueva, descarga la nueva carpeta y copia dentro tu `temalia.db` y tu carpeta `uploads/`.
 
@@ -261,7 +273,7 @@ Otra aplicación usa ese puerto. Ciérrala, o cambia `PORT` en `server.ts` y la 
 <details>
 <summary><b>¿Dónde veo el nombre real de un entrevistado?</b></summary>
 
-En ningún sitio de la app, a propósito. Está en el documento original que subiste, en tu carpeta `uploads/`.
+El listado usa alias. El original en `uploads/`, los metadatos y los textos analizados pueden contener nombres. Revisa el contenido antes de compartirlo.
 </details>
 
 ---
@@ -282,6 +294,7 @@ flowchart LR
 ```bash
 npm install          # dependencias
 npm run dev          # servidor + Vite en http://localhost:3000
+npm test             # datos temporales. La prueba HTTPS necesita OpenSSL
 npm run lint         # comprobación de tipos (tsc)
 npm run build        # versión de producción en dist/
 npm start            # ejecuta dist/server.cjs

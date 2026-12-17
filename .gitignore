@@ -14,3 +14,6 @@ ester.db
 ester.db-*
 *.sqlite
 uploads/
+temalia.db.*
+*.pem
+*.key

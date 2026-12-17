@@ -13,6 +13,7 @@ export default defineConfig(() => {
       },
     },
     server: {
+      fs: { deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/*.db*', '**/uploads/**', '**/dist/server.cjs*'] },
       // HMR can be turned off with DISABLE_HMR=true.
       hmr: process.env.DISABLE_HMR !== 'true',
     },

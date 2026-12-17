@@ -16,6 +16,7 @@ import { analyzeInterview } from './services/geminiService';
  * the list of interviews, selected interviews, and app statistics.
  */
 export default function App() {
+  const selection = React.useRef(0);
   const [activeSection, setActiveSection] = useState('dashboard');
   const [interviews, setInterviews] = useState<Interview[]>([]);
   const [selectedInterview, setSelectedInterview] = useState<Interview | null>(null);
@@ -32,6 +33,23 @@ export default function App() {
   const [currentProjectId, setCurrentProjectId] = useState<string>(() => {
     return localStorage.getItem('current_project_id') || 'default';
   });
+
+  const refresh = React.useRef<AbortController | null>(null);
+  const detail = React.useRef<AbortController | null>(null);
+  const [loadError, setLoadError] = useState(false);
+  const project = React.useRef(currentProjectId);
+  React.useLayoutEffect(() => {
+    project.current = currentProjectId;
+    selection.current++;
+    setSelectedInterview(null);
+    setInterviews([]);
+    setLoadError(false);
+    setStats({ total: 0, analyzed: 0, countries: 0, languages: { es: 0, it: 0 } });
+    return () => {
+      refresh.current?.abort();
+      detail.current?.abort();
+    };
+  }, [currentProjectId]);
 
   /**
    * Fetches all projects from backend.
@@ -55,37 +73,26 @@ export default function App() {
     }
   };
 
-  /**
-   * Fetches the list of interviews from the backend.
-   */
-  const fetchInterviews = async () => {
-    try {
-      const response = await fetch(`/api/interviews?project_id=${currentProjectId}`, {
-        headers: { 'x-project-id': currentProjectId }
+  const refreshProject = async () => {
+    if (project.current !== currentProjectId) return;
+    refresh.current?.abort();
+    const controller = new AbortController();
+    refresh.current = controller;
+    const get = async (resource: string) => {
+      const response = await fetch(`/api/${resource}?project_id=${encodeURIComponent(currentProjectId)}`, {
+        signal: controller.signal
       });
-      if (!response.ok) throw new Error('Interviews fetch failed');
-      const data = await response.json();
-      if (Array.isArray(data)) {
-        setInterviews(data);
-      }
-    } catch (error) {
-      console.error('Failed to fetch interviews:', error);
-    }
-  };
-
-  /**
-   * Fetches general statistics about the uploaded and analyzed interviews.
-   */
-  const fetchStats = async () => {
+      if (!response.ok) throw new Error();
+      return response.json();
+    };
     try {
-      const response = await fetch(`/api/stats?project_id=${currentProjectId}`, {
-        headers: { 'x-project-id': currentProjectId }
-      });
-      if (!response.ok) throw new Error('Stats fetch failed');
-      const data = await response.json();
-      setStats(prev => ({ ...prev, ...data }));
-    } catch (error) {
-      console.error('Failed to fetch stats:', error);
+      const [list, stats] = await Promise.all([get('interviews'), get('stats')]);
+      if (controller.signal.aborted) return;
+      setInterviews(list);
+      setStats(stats);
+      setLoadError(false);
+    } catch {
+      if (!controller.signal.aborted) setLoadError(true);
     }
   };
 
@@ -94,10 +101,8 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    fetchInterviews();
-    fetchStats();
+    void refreshProject();
     localStorage.setItem('current_project_id', currentProjectId);
-    setSelectedInterview(null);
   }, [currentProjectId]);
 
   const handleSelectProject = (projectId: string) => {
@@ -141,8 +146,9 @@ export default function App() {
    * Updates lists and navigates to the interviews section.
    */
   const handleUploadSuccess = (newInterview: Interview) => {
+    if (project.current !== currentProjectId) return;
     setInterviews(prev => [newInterview, ...prev]);
-    fetchStats();
+    void refreshProject();
     setActiveSection('interviews');
   };
 
@@ -156,11 +162,13 @@ export default function App() {
       const interview = interviews.find(i => i.id === id);
       if (!interview) return;
 
+      if (!window.confirm('Se enviarán a Gemini el ' + (interview.isAudio ? 'audio completo' : 'texto completo') +
+        ' y los metadatos de la entrevista. El alias no oculta los nombres que aparezcan en el contenido. ¿Continuar?')) return;
+
       // The server runs Gemini and saves the result itself.
       await analyzeInterview(interview);
 
-      await fetchInterviews();
-      await fetchStats();
+      await refreshProject();
     } catch (error: any) {
       console.error('Analysis failed:', error);
       alert(`No se pudo analizar la entrevista: ${error.message || 'error desconocido'}`);
@@ -187,8 +195,7 @@ export default function App() {
         setSelectedInterview(null);
         setActiveSection('interviews');
       }
-      await fetchInterviews();
-      await fetchStats();
+      await refreshProject();
     } catch (error) {
       console.error('Delete failed:', error);
     }
@@ -207,8 +214,11 @@ export default function App() {
         },
         body: JSON.stringify(metadata),
       });
-      if (!response.ok) throw new Error('Failed to update metadata');
-      await fetchInterviews();
+      if (!response.ok) {
+        alert(response.status === 409 ? 'Ese alias ya existe en el proyecto.' : 'No se pudieron guardar los cambios.');
+        return;
+      }
+      await refreshProject();
     } catch (error) {
       console.error('Update metadata failed:', error);
     }
@@ -217,10 +227,20 @@ export default function App() {
   /**
    * Opens an analyzed interview for detailed viewing.
    */
-  const handleSelectInterview = (interview: Interview) => {
-    if (interview.status === 'analyzed') {
-      setSelectedInterview(interview);
+  const handleSelectInterview = async (interview: Interview) => {
+    if (interview.status !== 'analyzed') return;
+    detail.current?.abort();
+    detail.current = new AbortController();
+    const request = ++selection.current;
+    try {
+      const response = await fetch(`/api/interviews/${interview.id}/analysis?project_id=${encodeURIComponent(currentProjectId)}`, { signal: detail.current.signal });
+      if (!response.ok) throw new Error();
+      const analysis = await response.json();
+      if (request !== selection.current) return;
+      setSelectedInterview({ ...interview, analysis });
       setActiveSection('analysis');
+    } catch {
+      if (request === selection.current) alert('No se pudo abrir el análisis. Vuelve a intentarlo.');
     }
   };
 
@@ -244,10 +264,13 @@ export default function App() {
       case 'dashboard':
         return <Dashboard stats={stats} />;
       case 'upload':
-        return <InterviewUpload onUploadSuccess={handleUploadSuccess} currentProjectId={currentProjectId} />;
+        return <InterviewUpload key={currentProjectId} onUploadSuccess={handleUploadSuccess} currentProjectId={currentProjectId} />;
       case 'interviews':
         return (
-          <InterviewList 
+          <InterviewList
+            key={currentProjectId}
+            projectId={currentProjectId}
+            onRestored={refreshProject}
             interviews={interviews} 
             onAnalyze={handleAnalyze}
             onSelect={handleSelectInterview}
@@ -261,7 +284,7 @@ export default function App() {
       case 'analytics':
         return (
           <div className="h-full">
-            <Phase4Dashboard currentProjectId={currentProjectId} />
+            <Phase4Dashboard key={currentProjectId} currentProjectId={currentProjectId} />
           </div>
         );
       default:
@@ -272,13 +295,19 @@ export default function App() {
   return (
     <Layout 
       activeSection={activeSection} 
-      onSectionChange={setActiveSection}
+      onSectionChange={section => { selection.current++; setActiveSection(section); }}
       currentProjectId={currentProjectId}
       projects={projects}
       onSelectProject={handleSelectProject}
       onCreateProject={handleCreateProject}
       onDeleteProject={handleDeleteProject}
     >
+      {loadError && (
+        <div role="alert" className="mb-4 rounded-lg bg-amber-50 p-4 text-sm text-amber-900">
+          No se han podido actualizar las entrevistas y las estadísticas.
+          <button onClick={refreshProject} className="ml-3 font-semibold underline">Reintentar</button>
+        </div>
+      )}
       {renderSection()}
     </Layout>
   );

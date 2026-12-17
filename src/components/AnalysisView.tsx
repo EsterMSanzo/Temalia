@@ -104,6 +104,7 @@ export default function AnalysisView({ interview, onBack }: AnalysisViewProps) {
   };
 
   const handleExportPDF = async () => {
+    if (!window.confirm('El PDF incluirá el contenido del análisis. ¿Has revisado los datos identificativos?')) return;
     if (!reportRef.current) return;
     setIsExporting(true);
     
@@ -124,7 +125,7 @@ export default function AnalysisView({ interview, onBack }: AnalysisViewProps) {
         format: [canvas.width / 2, canvas.height / 2]
       });
       
-      pdf.addImage(imgData, 'PNG', 0, 0, canvas.width / 2, canvas.height / 2);
+      pdf.addImage(imgData, 'PNG', 0, 0, canvas.width / 2, canvas.height / 2, 'analysis', 'FAST');
       pdf.save(`Temalia_Analisis_${interview.name.replace(/\s+/g, '_')}.pdf`);
     } catch (error: any) {
       console.error('Error generating PDF:', error);
@@ -160,11 +161,11 @@ export default function AnalysisView({ interview, onBack }: AnalysisViewProps) {
   const originalLanguage = String(analysis.originalLanguage || interview.idioma_original || 'Desconocido');
   const isItalian = /^it/i.test(originalLanguage);
 
-  const sentimentColor =analysis.sentiment.score > 0 ? '#10b981' : analysis.sentiment.score < 0 ? '#ef4444' : '#64748b';
+  const sentimentColor = analysis.sentiment?.score > 0 ? '#10b981' : analysis.sentiment?.score < 0 ? '#ef4444' : '#64748b';
 
   return (
     <div className="space-y-8 animate-in fade-in slide-in-from-left-4 duration-300" ref={reportRef}>
-      <div className="flex items-center justify-between border-b border-slate-200 pb-6">
+      <div className="flex flex-wrap gap-4 items-center justify-between border-b border-slate-200 pb-6">
         <div className="flex items-center gap-4">
           <button 
             onClick={onBack}
@@ -184,9 +185,9 @@ export default function AnalysisView({ interview, onBack }: AnalysisViewProps) {
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
            <button 
-             onClick={handleExportGoogleDoc}
+             onClick={() => { if (window.confirm('Se enviarán el resumen y las citas a Google Docs. ¿Has revisado los nombres y demás datos identificativos?')) handleExportGoogleDoc(); }}
              disabled={isExportingDoc}
              className="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-lg text-xs font-bold uppercase tracking-wider hover:bg-indigo-700 transition-all shadow-sm no-export disabled:opacity-50"
            >
@@ -292,6 +293,13 @@ export default function AnalysisView({ interview, onBack }: AnalysisViewProps) {
             <div className="bg-slate-50 p-6 rounded-lg border border-slate-100 italic text-slate-700 leading-relaxed font-medium text-sm">
               "{analysis.summary}"
             </div>
+            <p className="mt-3 text-xs leading-5 text-slate-500">
+              {analysis.provenance
+                ? [analysis.provenance.model || 'Importación manual',
+                  analysis.provenance.promptVersion && 'Instrucciones ' + analysis.provenance.promptVersion,
+                  new Date(analysis.provenance.savedAt).toLocaleString('es-ES')].filter(Boolean).join(' · ')
+                : 'Análisis anterior sin registro de modelo y fecha.'}
+            </p>
           </section>
 
           {analysis.transcription && (
@@ -312,7 +320,7 @@ export default function AnalysisView({ interview, onBack }: AnalysisViewProps) {
               ANÁLISIS TEMÁTICO
             </h3>
             <div className="grid grid-cols-1 gap-4">
-              <ThemeQuotesViewer analisisTematico={analysis.analisis_tematico || []} />
+              {Array.isArray(analysis.analisis_tematico) && <ThemeQuotesViewer analisisTematico={analysis.analisis_tematico} />}
               
               {/* Fallback para visualización de antiguos temas */}
               {!(analysis.analisis_tematico && analysis.analisis_tematico.length > 0) && (analysis as any).themes?.map((theme: any, i: number) => (
@@ -331,13 +339,13 @@ export default function AnalysisView({ interview, onBack }: AnalysisViewProps) {
             </div>
           </section>
 
-          <section className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
+          {!!analysis.topQuotes?.length && <section className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
             <h3 className="text-xs font-bold text-slate-400 uppercase tracking-widest mb-6 flex items-center gap-2">
               <MessageSquareQuote className="w-3.5 h-3.5 text-indigo-500" />
               CITAS CLAVE EXTRAÍDAS
             </h3>
             <div className="space-y-4">
-              {analysis.topQuotes.map((quote, i) => (
+              {analysis.topQuotes?.map((quote, i) => (
                 <div key={i} className="p-5 bg-indigo-50/30 rounded-lg border border-indigo-100/50 relative overflow-hidden group">
                   <div className="absolute left-0 top-0 w-1 h-full bg-indigo-500 opacity-20" />
                   <p className="text-sm font-semibold text-slate-800 leading-relaxed italic pr-4">
@@ -349,12 +357,12 @@ export default function AnalysisView({ interview, onBack }: AnalysisViewProps) {
                 </div>
               ))}
             </div>
-          </section>
+          </section>}
         </div>
 
         {/* Right Column */}
         <div className="col-span-12 lg:col-span-4 space-y-8">
-          <section className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
+          {Number.isFinite(analysis.sentiment?.score) && <section className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
             <h3 className="text-xs font-bold text-slate-400 uppercase tracking-widest mb-6 text-center">TONALIDAD IA</h3>
             <div className="flex flex-col items-center">
               <div 
@@ -376,22 +384,22 @@ export default function AnalysisView({ interview, onBack }: AnalysisViewProps) {
                 </div>
               </div>
             </div>
-          </section>
+          </section>}
 
-          <section className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
+          {!!analysis.insights?.length && <section className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
             <h3 className="text-xs font-bold text-slate-400 uppercase tracking-widest mb-6 flex items-center gap-2">
               <Lightbulb className="w-3.5 h-3.5 text-amber-500" />
               INSIGHTS AUTOMÁTICOS
             </h3>
             <div className="space-y-4">
-              {analysis.insights.map((insight, i) => (
+              {analysis.insights?.map((insight, i) => (
                 <div key={i} className="flex gap-3">
                   <div className="mt-1 w-1.5 h-1.5 rounded-full bg-indigo-500 shrink-0" />
                   <p className="text-xs text-slate-600 leading-relaxed">{insight}</p>
                 </div>
               ))}
             </div>
-          </section>
+          </section>}
 
           <div className="bg-slate-900 rounded-xl p-6 text-white shadow-xl relative overflow-hidden">
              <div className="absolute right-0 top-0 p-4 opacity-10">
@@ -399,7 +407,7 @@ export default function AnalysisView({ interview, onBack }: AnalysisViewProps) {
             </div>
             <h3 className="text-xs font-bold text-indigo-400 uppercase tracking-widest mb-4">LÉXICO DETECTADO</h3>
             <div className="flex flex-wrap gap-1.5 mb-6">
-              {analysis.keywords.map((word, i) => (
+              {analysis.keywords?.map((word, i) => (
                 <span key={i} className="bg-slate-800 text-slate-300 text-[9px] px-2 py-1 rounded font-bold uppercase border border-slate-700">
                   {word}
                 </span>
@@ -407,11 +415,11 @@ export default function AnalysisView({ interview, onBack }: AnalysisViewProps) {
             </div>
             <div className="grid grid-cols-2 gap-4 border-t border-slate-800 pt-4">
               <div>
-                <p className="text-xl font-bold">{analysis.stats.wordCount}</p>
+                <p className="text-xl font-bold">{analysis.stats?.wordCount ?? '—'}</p>
                 <p className="text-[8px] text-slate-500 font-bold uppercase">Métrica Palabras</p>
               </div>
               <div>
-                <p className="text-xl font-bold uppercase">{analysis.stats.complexity}</p>
+                <p className="text-xl font-bold uppercase">{analysis.stats?.complexity ?? '—'}</p>
                 <p className="text-[8px] text-slate-500 font-bold uppercase">Complejidad</p>
               </div>
             </div>

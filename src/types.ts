@@ -16,12 +16,36 @@ export interface Quote {
   context: string;
 }
 
+export interface AudioRange {
+  start: number;
+  end: number;
+  origin: 'estimated' | 'manual' | 'imported';
+}
+
+export type ReviewEvent = { at: string; occurrence?: number } & (
+  { status: CitationReview['status'] } | { timing: AudioRange | null }
+);
+
+export interface CitationReview {
+  key: string;
+  status: 'pending' | 'confirmed' | 'flagged';
+  match: 'exact' | 'multiple' | 'missing' | 'unchecked';
+}
+
 export interface AnalisisTematico {
+  marcas_segundos?: ({ inicio: number; fin: number } | null)[];
+  reviews?: (CitationReview | null)[];
   tema: string;
   citas_textuales: string[];
 }
 
 export interface Analysis {
+  provenance?: {
+    model: string | null;
+    promptVersion: string | null;
+    savedAt: string;
+    source: 'transcript' | 'document';
+  };
   transcription?: string;
   language: 'es' | 'it' | 'en' | string;
   originalLanguage?: string;
@@ -50,8 +74,9 @@ export interface Interview {
   source: string;
   country: string;
   date: string;
-  originalName: string;
-  textPreview: string;
+  duplicateAlias?: boolean;
+  canVerifyOriginal?: boolean;
+  missingOriginal?: boolean;
   createdAt: string;
   status: 'pending' | 'analyzed';
   analysis?: Analysis;
@@ -81,6 +106,7 @@ export interface AppStats {
   topThemes?: {
     tema: string;
     count: number;
+    participants?: number;
   }[];
   countryDistribution?: {
     name: string;

@@ -1,7 +1,7 @@
 import React from 'react';
 import { AppStats } from '../types';
 import { FileText, PieChart as PieChartIcon, Target, Users, BookOpen, Activity, CheckCircle2, Newspaper } from 'lucide-react';
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell, PieChart, Pie } from 'recharts';
+import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, Cell, PieChart, Pie } from 'recharts';
 
 interface DashboardProps {
   stats: AppStats;
@@ -13,7 +13,7 @@ function DonutChart({ title, data }: { title: string, data: any[] }) {
       <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest text-center mb-1">{title}</span>
       <div className="h-20 w-20 relative flex items-center justify-center">
         {data.length > 0 ? (
-          <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={0}>
+          <ResponsiveContainer initialDimension={{ width: 320, height: 180 }} width="100%" height="100%" minWidth={0} minHeight={0}>
             <PieChart>
               <Pie
                 data={data}
@@ -159,7 +159,7 @@ export default function Dashboard({ stats }: DashboardProps) {
         {/* RIGHT COL: TOP THEMES */}
         <div className="md:col-span-2 bg-white p-6 rounded-2xl border border-slate-200 shadow-sm flex flex-col">
           <div className="flex items-center justify-between mb-8">
-            <h3 className="text-xs font-bold text-slate-400 uppercase tracking-widest">Temas con mayor frecuencia</h3>
+            <h3 className="text-xs font-bold text-slate-400 uppercase tracking-widest">Citas y participantes por tema</h3>
             <div className="bg-indigo-50 text-indigo-600 px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-widest">
                Top {topThemesData.length}
             </div>
@@ -167,7 +167,7 @@ export default function Dashboard({ stats }: DashboardProps) {
           
           <div className="flex-1 min-h-[300px]">
              {topThemesData.length > 0 ? (
-               <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={0}>
+               <ResponsiveContainer initialDimension={{ width: 320, height: 180 }} width="100%" height="100%" minWidth={0} minHeight={0}>
                  <BarChart data={topThemesData} layout="vertical" margin={{ top: 0, right: 0, bottom: 0, left: 30 }}>
                    <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#e2e8f0" />
                    <XAxis type="number" axisLine={false} tickLine={false} tick={{ fontSize: 11, fill: '#94a3b8' }} />
@@ -176,7 +176,9 @@ export default function Dashboard({ stats }: DashboardProps) {
                      cursor={{fill: '#f8fafc'}}
                      contentStyle={{ borderRadius: '8px', border: 'none', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)', fontSize: '12px' }} 
                    />
-                   <Bar dataKey="count" fill="#6366f1" radius={[0, 4, 4, 0]} barSize={24} />
+                   <Legend />
+                   <Bar name="Participantes" dataKey="participants" fill="#0d9488" radius={[0, 4, 4, 0]} barSize={12} />
+                   <Bar name="Citas" dataKey="count" fill="#6366f1" radius={[0, 4, 4, 0]} barSize={12} />
                  </BarChart>
                </ResponsiveContainer>
              ) : (
@@ -198,7 +200,7 @@ export default function Dashboard({ stats }: DashboardProps) {
             <div className="h-64 relative flex flex-col justify-center items-center">
                {formattedCountryData.length > 0 ? (
                  <>
-                   <ResponsiveContainer width="100%" height="80%">
+                   <ResponsiveContainer initialDimension={{ width: 320, height: 180 }} width="100%" height="80%">
                       <PieChart>
                          <Pie
                            data={formattedCountryData}
@@ -241,7 +243,7 @@ export default function Dashboard({ stats }: DashboardProps) {
             <div className="h-64 relative flex flex-col justify-center items-center">
                {formattedMediaData.length > 0 ? (
                  <>
-                   <ResponsiveContainer width="100%" height="80%">
+                   <ResponsiveContainer initialDimension={{ width: 320, height: 180 }} width="100%" height="80%">
                       <PieChart>
                          <Pie
                            data={formattedMediaData}

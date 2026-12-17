@@ -47,35 +47,35 @@ export default function Layout({
   const activeProject = projects.find(p => p.id === currentProjectId) || { name: 'Cargando...', description: '' };
 
   return (
-    <div className="flex h-screen w-full bg-slate-50 font-sans text-slate-900 overflow-hidden">
+    <div className="flex flex-col-reverse lg:flex-row h-dvh w-full bg-slate-50 font-sans text-slate-900 overflow-hidden">
       {/* Sidebar Navigation */}
-      <aside className="w-64 bg-slate-900 text-slate-300 flex flex-col border-r border-slate-800">
-        <div className="p-6 flex items-center gap-3">
+      <aside className="shrink-0 lg:w-64 bg-slate-900 text-slate-300 flex lg:flex-col border-r border-slate-800">
+        <div className="p-6 hidden lg:flex items-center gap-3">
           <div className="w-8 h-8 bg-indigo-500 rounded flex items-center justify-center text-white font-bold text-xl">
             T
           </div>
           <h1 className="text-xl font-bold text-white tracking-tight">Temalia</h1>
         </div>
 
-        <nav className="flex-1 px-4 space-y-1">
+        <nav className="flex-1 flex lg:block lg:px-4 lg:space-y-1">
           {navItems.map((item) => (
             <button
               key={item.id}
               onClick={() => onSectionChange(item.id)}
-              className={`w-full flex items-center gap-3 px-3 py-2 rounded-md transition-all duration-200 group ${
+              className={`w-full flex max-lg:flex-col max-lg:justify-center items-center gap-1 lg:gap-3 lg:px-3 py-2 rounded-md transition-all duration-200 group ${
                 activeSection === item.id
                   ? 'bg-slate-800 text-white ring-1 ring-slate-700'
                   : 'text-slate-400 hover:bg-slate-800/50 hover:text-white'
               }`}
             >
               <item.icon className={`w-5 h-5 ${activeSection === item.id ? 'text-indigo-400' : 'text-slate-500 group-hover:text-slate-300'}`} />
-              <span className="text-sm font-medium">{item.label}</span>
+              <span className="text-[11px] lg:text-sm font-medium">{item.id === 'upload' ? <><span className="lg:hidden">Nueva</span><span className="hidden lg:inline">{item.label}</span></> : item.label}</span>
             </button>
           ))}
         </nav>
 
-        <div className="p-4 border-t border-slate-800">
-          <div className="bg-indigo-900/40 p-3 rounded-lg border border-indigo-700/50">
+        <div className="max-lg:w-1/5 lg:p-4 lg:border-t border-slate-800">
+          <div className="hidden lg:block bg-indigo-900/40 p-3 rounded-lg border border-indigo-700/50">
             <div className="flex items-center gap-2 mb-1">
               <div className="w-2 h-2 rounded-full bg-green-400 animate-pulse"></div>
               <span className="text-xs font-semibold text-indigo-100 uppercase tracking-wider">Análisis con Gemini</span>
@@ -85,33 +85,34 @@ export default function Layout({
           
           <button 
             onClick={() => onSectionChange('settings')}
-            className={`w-full flex items-center gap-3 px-3 py-2 mt-4 rounded-md transition-all duration-200 group ${
+            className={`w-full flex max-lg:flex-col max-lg:justify-center items-center gap-1 lg:gap-3 lg:px-3 py-2 lg:mt-4 rounded-md transition-all duration-200 group ${
               activeSection === 'settings'
                 ? 'bg-slate-800 text-white ring-1 ring-slate-700'
                 : 'text-slate-400 hover:bg-slate-800/50 hover:text-white'
             }`}
           >
             <Settings className={`w-4 h-4 ${activeSection === 'settings' ? 'text-indigo-400' : 'text-slate-500 group-hover:text-slate-300'}`} />
-            <span className="text-sm font-medium">Configuración</span>
+            <span className="hidden lg:inline text-sm font-medium">Configuración</span><span className="lg:hidden text-[11px]">Ajustes</span>
           </button>
         </div>
       </aside>
 
       {/* Main Content Area */}
-      <main className="flex-1 flex flex-col overflow-hidden">
+      <main className="flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden">
         {/* Header */}
-        <header className="h-16 bg-white border-b border-slate-200 flex items-center justify-between px-8 shrink-0">
+        <header className="h-16 bg-white border-b border-slate-200 flex items-center justify-between px-3 lg:px-8 shrink-0">
           <div className="flex items-center gap-4">
-            <h2 className="text-lg font-semibold text-slate-800 tracking-tight capitalize">
-              {activeSection.replace('-', ' ')}
+            <h2 className="hidden md:block text-lg font-semibold text-slate-800 tracking-tight">
+              {navItems.find(item => item.id === activeSection)?.label ?? (activeSection === 'settings' ? 'Configuración' : 'Análisis')}
             </h2>
-            <span className="text-sm text-slate-300">/</span>
+            <span className="hidden md:inline text-sm text-slate-300">/</span>
             
             {/* Multi-Project Selector UI */}
             <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-lg py-1 px-2.5 shadow-xs">
               <Folder className="w-4 h-4 text-slate-400 shrink-0" />
               <select 
-                className="bg-transparent text-slate-700 text-xs font-semibold outline-none cursor-pointer max-w-[200px]"
+                className="bg-transparent text-slate-700 text-xs font-semibold outline-none cursor-pointer truncate max-w-[50vw] md:max-w-[220px]"
+                aria-label="Proyecto activo"
                 value={currentProjectId}
                 onChange={(e) => onSelectProject(e.target.value)}
               >
@@ -139,7 +140,7 @@ export default function Layout({
           </div>
           
           <div className="flex items-center gap-4">
-            <div className="relative w-64 hidden md:block">
+            <div className="relative w-64 hidden xl:block">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
               <input 
                 type="text" 
@@ -152,16 +153,16 @@ export default function Layout({
         </header>
 
         <div className="flex-1 overflow-y-auto bg-slate-50">
-          <div className="p-8 max-w-[1600px] mx-auto">
+          <div className="p-3 md:p-8 max-w-[1600px] mx-auto">
             {/* Display active project subtitle banner to let user see context easily */}
             <div className="mb-4 bg-white/60 backdrop-blur-md border border-slate-200/80 p-3 rounded-xl flex items-center justify-between shadow-3xs">
-              <div className="flex items-center gap-2 text-xs text-slate-500">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
                 <span className="font-bold text-indigo-600 uppercase tracking-wider text-[10px] bg-indigo-50 px-2 py-0.5 rounded-full">Proyecto Activo</span>
                 <span className="font-semibold text-slate-700">{activeProject.name}</span>
                 {activeProject.description && (
                   <>
-                    <span className="text-slate-300">•</span>
-                    <span className="italic truncate max-w-[400px]">{activeProject.description}</span>
+                    <span className="hidden md:inline text-slate-300">•</span>
+                    <span className="hidden md:inline italic truncate max-w-[400px]">{activeProject.description}</span>
                   </>
                 )}
               </div>

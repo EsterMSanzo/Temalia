@@ -5,6 +5,8 @@ import { motion } from 'motion/react';
 import FilterSidebar from './FilterSidebar';
 
 interface InterviewListProps {
+  projectId: string;
+  onRestored: () => Promise<void>;
   interviews: Interview[];
   onAnalyze: (id: string) => void;
   onSelect: (interview: Interview) => void;
@@ -18,7 +20,26 @@ interface InterviewListProps {
  * Renders a searchable and filterable list of all uploaded interviews.
  * Allows users to trigger AI analysis, view results, edit metadata, and delete entries.
  */
-export default function InterviewList({ interviews, onAnalyze, onSelect, analyzingIds, onDelete, onEditMetadata }: InterviewListProps) {
+export default function InterviewList({ projectId, onRestored, interviews, onAnalyze, onSelect, analyzingIds, onDelete, onEditMetadata }: InterviewListProps) {
+  const [restoring, setRestoring] = useState<string | null>(null);
+  const restore = async (row: Interview, file: File) => {
+    const body = new FormData();
+    if (!row.canVerifyOriginal) {
+      if (!window.confirm(`No hay una huella guardada para comparar. ¿Confirmas que «${file.name}» es el archivo original de ${row.name}? Las citas y el análisis se conservarán.`)) return;
+      body.append('confirm', 'true');
+    }
+    body.append('project_id', projectId);
+    body.append('file', file);
+    setRestoring(row.id);
+    try {
+      const response = await fetch(`/api/interviews/${row.id}/original`, { method: 'POST', body });
+      if (!response.ok) throw new Error((await response.json()).error);
+      await onRestored();
+    } catch (error) {
+      alert(error instanceof Error ? error.message : 'No se pudo recuperar el original.');
+    } finally { setRestoring(null); }
+  };
+
   const [filters, setFilters] = useState({
     country: '',
     source: '',
@@ -98,7 +119,7 @@ export default function InterviewList({ interviews, onAnalyze, onSelect, analyzi
             <table className="w-full text-left border-collapse min-w-[700px]">
               <thead>
                 <tr className="text-[11px] font-bold text-slate-400 uppercase tracking-wider border-b border-slate-50 bg-slate-50/30">
-                  <th className="px-6 py-4">Nombre / Medio</th>
+                  <th className="px-6 py-4">Alias / Medio</th>
                   <th className="px-6 py-4">Fecha</th>
                   <th className="px-6 py-4">Metadatos</th>
                   <th className="px-6 py-4">País</th>
@@ -122,6 +143,21 @@ export default function InterviewList({ interviews, onAnalyze, onSelect, analyzi
                   >
                     <td className="px-6 py-4">
                       <p className="font-semibold text-slate-800 group-hover:text-indigo-600 transition-colors uppercase text-[12px]">{interview.name}</p>
+                      {interview.duplicateAlias && <p className="text-xs text-amber-800">Alias repetido. Edita los metadatos.</p>}
+                      {interview.missingOriginal && (
+                        <div className="mt-1 text-xs text-amber-800" onClick={e => e.stopPropagation()}>
+                          Falta el original.{' '}
+                          <label className="cursor-pointer rounded text-indigo-700 underline focus-within:ring-2">
+                            {restoring === interview.id ? 'Comprobando…' : 'Vincular archivo'}
+                            <input type="file" className="sr-only" disabled={!!restoring}
+                              onChange={e => {
+                                const file = e.target.files?.[0];
+                                e.target.value = '';
+                                if (file) void restore(interview, file);
+                              }} />
+                          </label>
+                        </div>
+                      )}
                       <p className="text-[10px] text-slate-400 uppercase font-bold tracking-tight">{interview.medio || interview.source}</p>
                     </td>
                     <td className="px-6 py-4">
@@ -165,8 +201,9 @@ export default function InterviewList({ interviews, onAnalyze, onSelect, analyzi
                       )}
                     </td>
                     <td className="px-6 py-4 text-right">
-                      {!interview.analysis && !analyzingIds.has(interview.id) && (
+                      {interview.status === 'pending' && !interview.missingOriginal && !analyzingIds.has(interview.id) && (
                         <button
+                          title="Analizar con Gemini"
                           onClick={(e) => { e.stopPropagation(); onAnalyze(interview.id); }}
                           className="p-1.5 bg-indigo-600 text-white rounded shadow-sm shadow-indigo-100 hover:bg-indigo-700 transition-all"
                         >
@@ -252,7 +289,7 @@ export default function InterviewList({ interviews, onAnalyze, onSelect, analyzi
             <form onSubmit={handleEditSubmit} className="space-y-4">
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-slate-600">Nombre</label>
+                  <label className="text-xs font-semibold text-slate-600">Alias (evita nombres reales)</label>
                   <input type="text" name="name" defaultValue={editingInterview.name} className="w-full text-sm placeholder:text-slate-400 px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:border-transparent transition-all" />
                 </div>
                 <div className="space-y-1.5">

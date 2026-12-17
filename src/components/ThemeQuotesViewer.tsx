@@ -1,3 +1,4 @@
+import QuoteReview from './QuoteReview';
 import React, { useState } from 'react';
 import { AnalisisTematico } from '../types';
 import { ChevronDown, MessageSquareQuote } from 'lucide-react';
@@ -22,7 +23,7 @@ export default function ThemeQuotesViewer({ analisisTematico }: ThemeQuotesViewe
   ) || [];
 
   if (validThemes.length === 0) {
-    return null;
+    return <p className="text-sm text-slate-600">El análisis finalizó sin citas temáticas.</p>;
   }
 
   return (
@@ -53,20 +54,20 @@ export default function ThemeQuotesViewer({ analisisTematico }: ThemeQuotesViewe
               />
             </button>
             
-            {isOpen && (
-              <div className="px-5 pb-5 pt-1 bg-slate-50 border-t border-slate-100">
+              <div hidden={!isOpen} className="px-5 pb-5 pt-1 bg-slate-50 border-t border-slate-100">
                 <div className="space-y-4 mt-3">
                   {item.citas_textuales.map((cita, citaIndex) => (
-                    <blockquote 
-                      key={citaIndex} 
-                      className="pl-4 py-1 border-l-4 border-indigo-300 text-sm text-slate-600 italic leading-relaxed"
-                    >
-                      "{cita}"
-                    </blockquote>
+                    <div key={item.reviews?.[citaIndex]?.key || citaIndex}>
+                      <blockquote
+                        className="pl-4 py-1 border-l-4 border-indigo-300 text-sm text-slate-600 italic leading-relaxed"
+                      >
+                        "{cita}"
+                      </blockquote>
+                      {item.reviews?.[citaIndex] && <QuoteReview visible={!!isOpen} review={item.reviews[citaIndex]} />}
+                    </div>
                   ))}
                 </div>
               </div>
-            )}
           </div>
         );
       })}

@@ -3,64 +3,72 @@ import db from "./db.ts";
 import { Document, Paragraph, TextRun, Packer, HeadingLevel, Table, TableRow, TableCell, WidthType } from "docx";
 import ExcelJS from "exceljs";
 
+import type { Analysis, AudioRange } from './src/types.ts';
+import { clockTime, matchLabels, reviewLabels, timingLabels } from './src/reviewLabels.ts';
+
+function reportFilter(req: Request) {
+  const { pais, medio, cargo, sexo, linea_editorial } = req.query;
+  const projectId = (req.query.project_id || req.headers['x-project-id'] || 'default') as string;
+  let sql = "i.project_id = ? AND i.status = 'analyzed'";
+  const params: unknown[] = [projectId];
+  if (pais) {
+    sql += ` AND country_name(i.pais, i.country) = country_name(?, NULL)`;
+    params.push(pais);
+  }
+  if (medio) {
+    if (medio === 'Repubblica') {
+      sql += ` AND (i.medio LIKE '%Repubblica%' OR i.medio = 'la Repubblica' OR i.medio = 'La Repubblica')`;
+    } else if (medio === 'Corriere della Sera') {
+      sql += ` AND (i.medio LIKE '%Corriere%' OR i.medio LIKE '%Sera%')`;
+    } else if (medio === 'El País' || medio === 'El Pais') {
+      sql += ` AND (i.medio LIKE '%País%' OR i.medio LIKE '%Pais%')`;
+    } else if (medio === 'El Mundo') {
+      sql += ` AND i.medio LIKE '%Mundo%'`;
+    } else {
+      sql += ` AND i.medio = ?`;
+      params.push(medio);
+    }
+  }
+  if (cargo) {
+    if (cargo === 'Dirección') {
+      sql += ` AND (i.cargo LIKE '%Dirección%' OR i.cargo LIKE '%Direccion%' OR i.cargo LIKE '%Director%' OR i.cargo LIKE '%Directora%')`;
+    } else if (cargo === 'Jefe de sección' || cargo === 'Jefe de Sección' || cargo === 'Redactor/a jefe' || cargo === 'Redactor/a Jefe') {
+      sql += ` AND (i.cargo LIKE '%Jefe%' OR i.cargo LIKE '%Sección%' OR i.cargo LIKE '%Seccion%' OR i.cargo LIKE '%Redactor%')`;
+    } else if (cargo === 'Redacción' || cargo === 'Redactor' || cargo === 'Redactora') {
+      sql += ` AND (i.cargo LIKE '%Redac%')`;
+    } else if (cargo === 'Experto' || cargo === 'Experta') {
+      sql += ` AND (i.cargo LIKE '%Expert%')`;
+    } else {
+      sql += ` AND i.cargo = ?`;
+      params.push(cargo);
+    }
+  }
+  if (sexo) {
+    sql += ` AND i.sexo = ?`;
+    params.push(sexo);
+  }
+  if (linea_editorial) {
+    sql += ` AND i.linea_editorial = ?`;
+    params.push(linea_editorial);
+  }
+
+  return { sql, params, projectId };
+}
+
+function reportQuotes(sql: string, params: unknown[]) {
+  return db.prepare(`
+    SELECT q.tema, q.cita, q.audio_range, json_extract(q.review_log, '$[#-1].occurrence') AS occurrence,
+           q.review_status, q.reviewed_at, q.source_match, i.is_audio, i.name as entrevistado_alias, i.medio, i.cargo, i.sexo,
+           country_name(i.pais, i.country) AS pais
+    FROM quotes q JOIN interviews i ON q.interview_id = i.id
+    WHERE ${sql} ORDER BY q.tema ASC, i.name ASC
+  `).all(...params) as any[];
+}
+
 export const exportToWord = async (req: Request, res: Response) => {
   try {
-    const { pais, medio, cargo, sexo, linea_editorial } = req.query;
-
-    // Obtenemos todas las citas con sus metadatos aplicando filtros
-    const projectId = (req.query.project_id || req.headers['x-project-id'] || 'default') as string;
-    let sql = `
-      SELECT q.tema, q.cita, i.name as entrevistado_alias, i.medio, i.cargo
-      FROM quotes q
-      JOIN interviews i ON q.interview_id = i.id
-      WHERE i.project_id = ?
-    `;
-    const params: any[] = [projectId];
-
-    if (pais) {
-      sql += ` AND i.pais = ?`;
-      params.push(pais);
-    }
-    if (medio) {
-      if (medio === 'Repubblica') {
-        sql += ` AND (i.medio LIKE '%Repubblica%' OR i.medio = 'la Repubblica' OR i.medio = 'La Repubblica')`;
-      } else if (medio === 'Corriere della Sera') {
-        sql += ` AND (i.medio LIKE '%Corriere%' OR i.medio LIKE '%Sera%')`;
-      } else if (medio === 'El País' || medio === 'El Pais') {
-        sql += ` AND (i.medio LIKE '%País%' OR i.medio LIKE '%Pais%')`;
-      } else if (medio === 'El Mundo') {
-        sql += ` AND i.medio LIKE '%Mundo%'`;
-      } else {
-        sql += ` AND i.medio = ?`;
-        params.push(medio);
-      }
-    }
-    if (cargo) {
-      if (cargo === 'Dirección') {
-        sql += ` AND (i.cargo LIKE '%Dirección%' OR i.cargo LIKE '%Direccion%' OR i.cargo LIKE '%Director%' OR i.cargo LIKE '%Directora%')`;
-      } else if (cargo === 'Jefe de sección' || cargo === 'Jefe de Sección' || cargo === 'Redactor/a jefe' || cargo === 'Redactor/a Jefe') {
-        sql += ` AND (i.cargo LIKE '%Jefe%' OR i.cargo LIKE '%Sección%' OR i.cargo LIKE '%Seccion%' OR i.cargo LIKE '%Redactor%')`;
-      } else if (cargo === 'Redacción' || cargo === 'Redactor' || cargo === 'Redactora') {
-        sql += ` AND (i.cargo LIKE '%Redac%')`;
-      } else if (cargo === 'Experto' || cargo === 'Experta') {
-        sql += ` AND (i.cargo LIKE '%Expert%')`;
-      } else {
-        sql += ` AND i.cargo = ?`;
-        params.push(cargo);
-      }
-    }
-    if (sexo) {
-      sql += ` AND i.sexo = ?`;
-      params.push(sexo);
-    }
-    if (linea_editorial) {
-      sql += ` AND i.linea_editorial = ?`;
-      params.push(linea_editorial);
-    }
-
-    sql += ` ORDER BY q.tema ASC, i.name ASC`;
-
-    const quotes = db.prepare(sql).all(...params) as any[];
+    const { sql, params, projectId } = reportFilter(req);
+    const quotes = reportQuotes(sql, params);
 
     // Agrupamos por tema
     const groupedByTheme = quotes.reduce((acc: any, row: any) => {
@@ -69,7 +77,7 @@ export const exportToWord = async (req: Request, res: Response) => {
       }
       acc[row.tema].push(row);
       return acc;
-    }, {});
+    }, Object.create(null));
 
     // Obtenemos información del proyecto para la portada
     const project = db.prepare('SELECT * FROM projects WHERE id = ?').get(projectId) as any;
@@ -77,10 +85,10 @@ export const exportToWord = async (req: Request, res: Response) => {
 
     // Obtenemos todas las entrevistas analizadas para incluirlas redactadas en el documento
     const interviews = db.prepare(`
-      SELECT name, source, country, date, cargo, medio, linea_editorial, idioma_original, pais, sexo, analysis 
-      FROM interviews 
-      WHERE project_id = ? AND status = 'analyzed'
-    `).all(projectId) as any[];
+      SELECT name, source, country, date, cargo, medio, linea_editorial, idioma_original, country_name(pais, country) AS pais, sexo, analysis
+      FROM interviews i
+      WHERE ${sql}
+    `).all(...params) as any[];
 
     const children: any[] = [
       new Paragraph({
@@ -166,6 +174,13 @@ export const exportToWord = async (req: Request, res: Response) => {
                 spacing: { before: 200, after: 100 },
               }),
               new Paragraph({
+                text: analysisObj.provenance ? [
+                  analysisObj.provenance.model || 'Importación manual',
+                  analysisObj.provenance.promptVersion && 'Instrucciones ' + analysisObj.provenance.promptVersion,
+                  analysisObj.provenance.savedAt
+                ].filter(Boolean).join(' · ') : 'Sin registro de procedencia',
+              }),
+              new Paragraph({
                 text: analysisObj.summary,
                 spacing: { after: 200 },
               })
@@ -213,6 +228,8 @@ export const exportToWord = async (req: Request, res: Response) => {
       );
 
       (citas as any[]).forEach((citaItem, idx) => {
+        const timing: AudioRange | null = citaItem.audio_range && JSON.parse(citaItem.audio_range);
+        const excerpt = timing ? ' · ' + timingLabels[timing.origin] + ' ' + clockTime(timing.start) + ' – ' + clockTime(timing.end) : '';
         children.push(
           new Paragraph({
             children: [
@@ -225,7 +242,7 @@ export const exportToWord = async (req: Request, res: Response) => {
                 italics: true,
               }),
               new TextRun({
-                text: ` — ${citaItem.entrevistado_alias} (${citaItem.cargo || 'Sin cargo'}, ${citaItem.medio || 'Sin medio'}).`,
+                text: ` — ${citaItem.entrevistado_alias} (${citaItem.cargo || 'Sin cargo'}, ${citaItem.medio || 'Sin medio'}) · ${reviewLabels[citaItem.review_status]} · ${matchLabels[citaItem.source_match]}${citaItem.occurrence ? ' · Aparición ' + citaItem.occurrence : ''}${excerpt}`,
                 bold: true,
               }),
             ],
@@ -255,7 +272,7 @@ export const exportToWord = async (req: Request, res: Response) => {
 export const exportToExcel = async (req: Request, res: Response) => {
   try {
     const workbook = new ExcelJS.Workbook();
-    const { pais, medio, cargo, sexo, linea_editorial } = req.query;
+    const { sql, params } = reportFilter(req);
     
     // Hoja 1: Citas
     const citasSheet = workbook.addWorksheet("Citas Extraidas");
@@ -267,69 +284,38 @@ export const exportToExcel = async (req: Request, res: Response) => {
       { header: "Cargo", key: "cargo", width: 20 },
       { header: "Género", key: "sexo", width: 15 },
       { header: "País", key: "pais", width: 15 },
+      { header: 'Fuente', key: 'source', width: 20 },
+      { header: 'Coincidencia', key: 'match', width: 22 },
+      { header: 'Revisión', key: 'review', width: 22 },
+      { header: 'Revisada (UTC)', key: 'reviewedAt', width: 28 },
+      { header: 'Inicio (s)', key: 'start', width: 14 },
+      { header: 'Fin (s)', key: 'end', width: 14 },
+      { header: 'Marca de audio', key: 'origin', width: 22 },
+      { header: 'Aparición', key: 'occurrence', width: 15 },
     ];
     
-    const projectId = (req.query.project_id || req.headers['x-project-id'] || 'default') as string;
-    let quotesSql = `
-      SELECT q.tema, q.cita, i.name as entrevistado_alias, i.medio, i.cargo, i.sexo, i.pais
-      FROM quotes q
-      JOIN interviews i ON q.interview_id = i.id
-      WHERE i.project_id = ?
-    `;
-    const quotesParams: any[] = [projectId];
+    const quotes = reportQuotes(sql, params);
 
-    if (pais) {
-      quotesSql += ` AND i.pais = ?`;
-      quotesParams.push(pais);
-    }
-    if (medio) {
-      if (medio === 'Repubblica') {
-        quotesSql += ` AND (i.medio LIKE '%Repubblica%' OR i.medio = 'la Repubblica' OR i.medio = 'La Repubblica')`;
-      } else if (medio === 'Corriere della Sera') {
-        quotesSql += ` AND (i.medio LIKE '%Corriere%' OR i.medio LIKE '%Sera%')`;
-      } else if (medio === 'El País' || medio === 'El Pais') {
-        quotesSql += ` AND (i.medio LIKE '%País%' OR i.medio LIKE '%Pais%')`;
-      } else if (medio === 'El Mundo') {
-        quotesSql += ` AND i.medio LIKE '%Mundo%'`;
-      } else {
-        quotesSql += ` AND i.medio = ?`;
-        quotesParams.push(medio);
-      }
-    }
-    if (cargo) {
-      if (cargo === 'Dirección') {
-        quotesSql += ` AND (i.cargo LIKE '%Dirección%' OR i.cargo LIKE '%Direccion%' OR i.cargo LIKE '%Director%' OR i.cargo LIKE '%Directora%')`;
-      } else if (cargo === 'Jefe de sección' || cargo === 'Jefe de Sección' || cargo === 'Redactor/a jefe' || cargo === 'Redactor/a Jefe') {
-        quotesSql += ` AND (i.cargo LIKE '%Jefe%' OR i.cargo LIKE '%Sección%' OR i.cargo LIKE '%Seccion%' OR i.cargo LIKE '%Redactor%')`;
-      } else if (cargo === 'Redacción' || cargo === 'Redactor' || cargo === 'Redactora') {
-        quotesSql += ` AND (i.cargo LIKE '%Redac%')`;
-      } else if (cargo === 'Experto' || cargo === 'Experta') {
-        quotesSql += ` AND (i.cargo LIKE '%Expert%')`;
-      } else {
-        quotesSql += ` AND i.cargo = ?`;
-        quotesParams.push(cargo);
-      }
-    }
-    if (sexo) {
-      quotesSql += ` AND i.sexo = ?`;
-      quotesParams.push(sexo);
-    }
-    if (linea_editorial) {
-      quotesSql += ` AND i.linea_editorial = ?`;
-      quotesParams.push(linea_editorial);
-    }
-
-    const quotes = db.prepare(quotesSql).all(...quotesParams) as any[];
-
-    citasSheet.addRows(quotes.map(q => ({
-      tema: q.tema,
-      cita: q.cita,
-      entrevistado: q.entrevistado_alias,
-      medio: q.medio,
-      cargo: q.cargo,
-      sexo: q.sexo,
-      pais: q.pais
-    })));
+    citasSheet.addRows(quotes.map(q => {
+      const timing: AudioRange | null = q.audio_range && JSON.parse(q.audio_range);
+      return {
+        tema: q.tema,
+        cita: q.cita,
+        entrevistado: q.entrevistado_alias,
+        medio: q.medio,
+        cargo: q.cargo,
+        sexo: q.sexo,
+        source: q.is_audio ? "Transcripción" : "Documento",
+        match: matchLabels[q.source_match],
+        review: reviewLabels[q.review_status],
+        reviewedAt: q.reviewed_at,
+        pais: q.pais,
+        start: timing?.start,
+        end: timing?.end,
+        occurrence: q.occurrence,
+        origin: timing && timingLabels[timing.origin]
+      };
+    }));
 
     citasSheet.getRow(1).font = { bold: true };
 
@@ -337,61 +323,15 @@ export const exportToExcel = async (req: Request, res: Response) => {
     const temasSheet = workbook.addWorksheet("Frecuencia Temas");
     temasSheet.columns = [
       { header: "Tema", key: "tema", width: 30 },
-      { header: "Frecuencia", key: "frecuencia", width: 15 }
+      { header: "Citas", key: "frecuencia", width: 15 },
+      { header: "Participantes", key: "participantes", width: 20 }
     ];
 
-    let freqSql = `
-      SELECT q.tema, COUNT(q.id) as frecuencia
-      FROM quotes q
-      JOIN interviews i ON q.interview_id = i.id
-      WHERE i.project_id = ?
-    `;
-    const freqParams: any[] = [projectId];
-
-    if (pais) {
-      freqSql += ` AND i.pais = ?`;
-      freqParams.push(pais);
-    }
-    if (medio) {
-      if (medio === 'Repubblica') {
-        freqSql += ` AND (i.medio LIKE '%Repubblica%' OR i.medio = 'la Repubblica' OR i.medio = 'La Repubblica')`;
-      } else if (medio === 'Corriere della Sera') {
-        freqSql += ` AND (i.medio LIKE '%Corriere%' OR i.medio LIKE '%Sera%')`;
-      } else if (medio === 'El País' || medio === 'El Pais') {
-        freqSql += ` AND (i.medio LIKE '%País%' OR i.medio LIKE '%Pais%')`;
-      } else if (medio === 'El Mundo') {
-        freqSql += ` AND i.medio LIKE '%Mundo%'`;
-      } else {
-        freqSql += ` AND i.medio = ?`;
-        freqParams.push(medio);
-      }
-    }
-    if (cargo) {
-      if (cargo === 'Dirección') {
-        freqSql += ` AND (i.cargo LIKE '%Dirección%' OR i.cargo LIKE '%Direccion%' OR i.cargo LIKE '%Director%' OR i.cargo LIKE '%Directora%')`;
-      } else if (cargo === 'Jefe de sección' || cargo === 'Jefe de Sección' || cargo === 'Redactor/a jefe' || cargo === 'Redactor/a Jefe') {
-        freqSql += ` AND (i.cargo LIKE '%Jefe%' OR i.cargo LIKE '%Sección%' OR i.cargo LIKE '%Seccion%' OR i.cargo LIKE '%Redactor%')`;
-      } else if (cargo === 'Redacción' || cargo === 'Redactor' || cargo === 'Redactora') {
-        freqSql += ` AND (i.cargo LIKE '%Redac%')`;
-      } else if (cargo === 'Experto' || cargo === 'Experta') {
-        freqSql += ` AND (i.cargo LIKE '%Expert%')`;
-      } else {
-        freqSql += ` AND i.cargo = ?`;
-        freqParams.push(cargo);
-      }
-    }
-    if (sexo) {
-      freqSql += ` AND i.sexo = ?`;
-      freqParams.push(sexo);
-    }
-    if (linea_editorial) {
-      freqSql += ` AND i.linea_editorial = ?`;
-      freqParams.push(linea_editorial);
-    }
-
-    freqSql += ` GROUP BY q.tema ORDER BY frecuencia DESC`;
-
-    const frequencies = db.prepare(freqSql).all(...freqParams) as any[];
+    const frequencies = db.prepare(`
+      SELECT q.tema, COUNT(q.id) AS frecuencia, COUNT(DISTINCT i.id) AS participantes
+      FROM quotes q JOIN interviews i ON q.interview_id = i.id
+      WHERE ${sql} GROUP BY q.tema ORDER BY frecuencia DESC
+    `).all(...params);
 
     temasSheet.addRows(frequencies);
     temasSheet.getRow(1).font = { bold: true };
@@ -405,58 +345,22 @@ export const exportToExcel = async (req: Request, res: Response) => {
       { header: "Línea Editorial", key: "linea_editorial", width: 20 },
       { header: "Género", key: "sexo", width: 15 },
       { header: "País", key: "pais", width: 15 },
+      { header: 'Modelo u origen', key: 'model', width: 30 },
+      { header: 'Instrucciones', key: 'promptVersion', width: 18 },
+      { header: 'Análisis (UTC)', key: 'savedAt', width: 28 }
     ];
-
-    let intSql = `
-      SELECT name as alias, medio, cargo, linea_editorial, sexo, COALESCE(pais, country) as pais
-      FROM interviews
-      WHERE status = 'analyzed' AND project_id = ?
-    `;
-    const intParams: any[] = [projectId];
-
-    if (pais) {
-      intSql += ` AND (pais = ? OR country = ?)`;
-      intParams.push(pais, pais);
+    const interviewees = db.prepare(`
+      SELECT name as alias, medio, cargo, linea_editorial, sexo, analysis, country_name(pais, country) as pais
+      FROM interviews i WHERE ${sql}
+    `).all(...params) as { analysis: string; alias: string }[];
+    for (const { analysis, ...participant } of interviewees) {
+      let provenance: Analysis['provenance'];
+      try { provenance = JSON.parse(analysis)?.provenance; } catch { /* Registro antiguo sin datos válidos. */ }
+      entrevistadosSheet.addRow({
+        ...participant, model: provenance ? provenance.model || 'Importación manual' : 'Sin registro',
+        promptVersion: provenance?.promptVersion, savedAt: provenance?.savedAt
+      });
     }
-    if (medio) {
-      if (medio === 'Repubblica') {
-        intSql += ` AND (medio LIKE '%Repubblica%' OR medio = 'la Repubblica' OR medio = 'La Repubblica')`;
-      } else if (medio === 'Corriere della Sera') {
-        intSql += ` AND (medio LIKE '%Corriere%' OR medio LIKE '%Sera%')`;
-      } else if (medio === 'El País' || medio === 'El Pais') {
-        intSql += ` AND (medio LIKE '%País%' OR medio LIKE '%Pais%')`;
-      } else if (medio === 'El Mundo') {
-        intSql += ` AND medio LIKE '%Mundo%'`;
-      } else {
-        intSql += ` AND medio = ?`;
-        intParams.push(medio);
-      }
-    }
-    if (cargo) {
-      if (cargo === 'Dirección') {
-        intSql += ` AND (cargo LIKE '%Dirección%' OR cargo LIKE '%Direccion%' OR cargo LIKE '%Director%' OR cargo LIKE '%Directora%')`;
-      } else if (cargo === 'Jefe de sección' || cargo === 'Jefe de Sección' || cargo === 'Redactor/a jefe' || cargo === 'Redactor/a Jefe') {
-        intSql += ` AND (cargo LIKE '%Jefe%' OR cargo LIKE '%Sección%' OR cargo LIKE '%Seccion%' OR cargo LIKE '%Redactor%')`;
-      } else if (cargo === 'Redacción' || cargo === 'Redactor' || cargo === 'Redactora') {
-        intSql += ` AND (cargo LIKE '%Redac%')`;
-      } else if (cargo === 'Experto' || cargo === 'Experta') {
-        intSql += ` AND (cargo LIKE '%Expert%')`;
-      } else {
-        intSql += ` AND cargo = ?`;
-        intParams.push(cargo);
-      }
-    }
-    if (sexo) {
-      intSql += ` AND sexo = ?`;
-      intParams.push(sexo);
-    }
-    if (linea_editorial) {
-      intSql += ` AND linea_editorial = ?`;
-      intParams.push(linea_editorial);
-    }
-
-    const interviewees = db.prepare(intSql).all(...intParams) as any[];
-    entrevistadosSheet.addRows(interviewees);
     entrevistadosSheet.getRow(1).font = { bold: true };
 
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');

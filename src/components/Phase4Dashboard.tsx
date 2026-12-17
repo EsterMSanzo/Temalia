@@ -1,3 +1,4 @@
+import QuoteReview from './QuoteReview';
 import React, { useState, useEffect, useRef } from 'react';
 import { Loader2, Filter, LayoutDashboard, AlignLeft, User, Network, Download, FileText, FileSpreadsheet } from 'lucide-react';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, Cell, Legend, PieChart, Pie, ScatterChart, Scatter, ReferenceLine, LabelList } from 'recharts';
@@ -36,7 +37,7 @@ function TranslatableQuote({ text }: { text: string }) {
   return (
     <div className="group relative">
       <p className="text-slate-700 leading-relaxed italic">
-        "{translated || text}"
+        "{text}"
       </p>
       {!translated && (
         <button
@@ -57,9 +58,7 @@ function TranslatableQuote({ text }: { text: string }) {
         </button>
       )}
       {translated && (
-        <span className="text-[10px] text-emerald-600 font-semibold block mt-1">
-          ✓ Traducido al español
-        </span>
+        <p className="mt-2 text-sm text-slate-600"><strong>Traducción al español</strong> · {translated}</p>
       )}
     </div>
   );
@@ -82,120 +81,15 @@ export default function Phase4Dashboard({ currentProjectId = 'default' }: Phase4
   const [allThemes, setAllThemes] = useState<string[]>([]);
   const [interviewees, setInterviewees] = useState<any[]>([]);
 
-  useEffect(() => {
-    // Fetch all themes on mount & project change
-    fetch(`/api/analysis/themes-all?project_id=${currentProjectId}`)
-      .then(res => res.json())
-      .then(data => {
-        if (data && Array.isArray(data) && data.length > 0) {
-          setAllThemes(data);
-          if (selectedTheme === 'Automatización' && !data.includes('Automatización')) {
-             setSelectedTheme(data[0]);
-          }
-        } else {
-          setAllThemes([]);
-        }
-      })
-      .catch(e => {
-        console.error("Error fetching themes:", e);
-        setAllThemes([]);
-      });
-  }, [currentProjectId]);
-  
-  // Custom fetchers for Phase 3 endpoints
-  const fetchComparative = async () => {
-    setLoading(true);
-    try {
-      const queryParams = new URLSearchParams();
-      queryParams.append('project_id', currentProjectId);
-      if (filters.pais) queryParams.append('pais', filters.pais);
-      if (filters.medio) queryParams.append('medio', filters.medio);
-      if (filters.cargo) queryParams.append('cargo', filters.cargo);
-      if (filters.sexo) queryParams.append('sexo', filters.sexo);
-      if (filters.linea_editorial) queryParams.append('linea_editorial', filters.linea_editorial);
-      
-      const response = await fetch(`/api/analysis/compare?${queryParams.toString()}`);
-      if (response.ok) {
-        const data = await response.json();
-        setComparativeData(data);
-      }
-    } catch (e) {
-      console.error(e);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const [loadError, setLoadError] = useState(false);
+  const [retry, setRetry] = useState(0);
 
-  const fetchThemeQuotes = async (tema: string) => {
-    setLoading(true);
-    try {
-      const queryParams = new URLSearchParams();
-      queryParams.append('project_id', currentProjectId);
-      if (filters.pais) queryParams.append('pais', filters.pais);
-      if (filters.medio) queryParams.append('medio', filters.medio);
-      if (filters.cargo) queryParams.append('cargo', filters.cargo);
-      if (filters.sexo) queryParams.append('sexo', filters.sexo);
-      if (filters.linea_editorial) queryParams.append('linea_editorial', filters.linea_editorial);
-
-      const response = await fetch(`/api/analysis/theme/${encodeURIComponent(tema)}?${queryParams.toString()}`);
-      if (response.ok) {
-        const data = await response.json();
-        setThemeQuotes(data);
-      }
-    } catch (e) {
-      console.error(e);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const fetchIntervieweesData = async () => {
-    setLoading(true);
-    try {
-      const queryParams = new URLSearchParams();
-      queryParams.append('project_id', currentProjectId);
-      if (filters.pais) queryParams.append('pais', filters.pais);
-      if (filters.medio) queryParams.append('medio', filters.medio);
-      if (filters.cargo) queryParams.append('cargo', filters.cargo);
-      if (filters.sexo) queryParams.append('sexo', filters.sexo);
-      if (filters.linea_editorial) queryParams.append('linea_editorial', filters.linea_editorial);
-
-      const response = await fetch(`/api/analysis/interviewees?${queryParams.toString()}`);
-      if (response.ok) {
-        const data = await response.json();
-        setInterviewees(data);
-      }
-    } catch (e) {
-      console.error(e);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const fetchRelations = async () => {
-    setLoading(true);
-    try {
-      const queryParams = new URLSearchParams();
-      queryParams.append('project_id', currentProjectId);
-      if (filters.pais) queryParams.append('pais', filters.pais);
-      if (filters.medio) queryParams.append('medio', filters.medio);
-      if (filters.cargo) queryParams.append('cargo', filters.cargo);
-      if (filters.sexo) queryParams.append('sexo', filters.sexo);
-      if (filters.linea_editorial) queryParams.append('linea_editorial', filters.linea_editorial);
-
-      const response = await fetch(`/api/analysis/relations?${queryParams.toString()}`);
-      if (response.ok) {
-        const data = await response.json();
-        setRelationsData(data);
-      }
-    } catch (e) {
-      console.error(e);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const confirmExport = () => window.confirm(
+    'Las citas y los metadatos pueden identificar a participantes aunque usen alias. ¿Has revisado los datos que vas a exportar?'
+  );
 
   const exportPdf = async () => {
+    if (!confirmExport()) return;
     const dashboardElement = document.getElementById('dashboard-pdf-area');
     if (!dashboardElement) return;
 
@@ -229,6 +123,7 @@ export default function Phase4Dashboard({ currentProjectId = 'default' }: Phase4
   };
 
   const exportWord = async () => {
+    if (!confirmExport()) return;
     try {
       setLoading(true);
       const url = buildExportUrl("/api/export/word");
@@ -253,6 +148,7 @@ export default function Phase4Dashboard({ currentProjectId = 'default' }: Phase4
   };
 
   const exportExcel = async () => {
+    if (!confirmExport()) return;
     try {
       setLoading(true);
       const url = buildExportUrl("/api/export/excel");
@@ -289,25 +185,53 @@ export default function Phase4Dashboard({ currentProjectId = 'default' }: Phase4
     return queryString ? `${baseUrl}?${queryString}` : baseUrl;
   };
 
-  // Initial loads
   useEffect(() => {
-    if (viewMode === 'dashboard') {
-      fetchComparative();
-      fetchIntervieweesData();
-    } else if (viewMode === 'theme') {
-      fetchThemeQuotes(selectedTheme);
-    } else if (viewMode === 'interviewee') {
-      fetchIntervieweesData();
-    } else if (viewMode === 'network') {
-      fetchRelations();
+    const controller = new AbortController();
+    const { signal } = controller;
+    const get = async (resource: string) => {
+      const response = await fetch(buildExportUrl('/api/analysis/' + resource), { signal });
+      if (!response.ok) throw new Error();
+      const data = await response.json();
+      signal.throwIfAborted();
+      return data;
+    };
+    async function load() {
+      setLoading(true);
+      setLoadError(false);
+      try {
+        if (viewMode === 'dashboard') {
+          const [comparison, people] = await Promise.all([get('compare'), get('interviewees')]);
+          if (signal.aborted) return;
+          setComparativeData(comparison);
+          setInterviewees(people);
+        } else if (viewMode === 'theme') {
+          const themes = await get('themes-all');
+          setAllThemes(themes);
+          if (themes.length && !themes.includes(selectedTheme)) {
+            setSelectedTheme(themes[0]);
+            return;
+          }
+          setThemeQuotes(themes.length ? await get('theme/' + encodeURIComponent(selectedTheme)) : []);
+        } else if (viewMode === 'interviewee') {
+          setInterviewees(await get('interviewees'));
+        } else {
+          setRelationsData(await get('relations'));
+        }
+      } catch {
+        if (!signal.aborted) setLoadError(true);
+      } finally {
+        if (!signal.aborted) setLoading(false);
+      }
     }
-  }, [viewMode, filters, selectedTheme, currentProjectId]);
+    void load();
+    return () => controller.abort();
+  }, [viewMode, filters, selectedTheme, currentProjectId, retry]);
 
   return (
     <div className="bg-slate-50 flex flex-col h-full rounded-2xl overflow-hidden shadow-sm border border-slate-200">
       {/* Header Menu */}
-      <div className="flex items-center justify-between p-4 border-b border-slate-200 bg-white shadow-sm shrink-0">
-        <div className="flex items-center gap-4">
+      <div className="flex flex-wrap gap-3 items-center justify-between p-4 border-b border-slate-200 bg-white shadow-sm shrink-0">
+        <div className="flex flex-wrap items-center gap-1">
            <button onClick={() => setViewMode('dashboard')} className={`flex items-center gap-2 px-3 py-2 rounded-md text-sm font-medium transition-colors ${viewMode === 'dashboard' ? 'bg-indigo-50 text-indigo-700' : 'text-slate-600 hover:bg-slate-100'}`}>
              <LayoutDashboard className="w-4 h-4" /> Dashboard de Frecuencias
            </button>
@@ -321,14 +245,14 @@ export default function Phase4Dashboard({ currentProjectId = 'default' }: Phase4
              <Network className="w-4 h-4" /> Mapa de Relaciones
            </button>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
            <button onClick={exportWord} className="flex items-center gap-2 px-3 py-2 rounded-md text-sm font-medium transition-colors bg-blue-50 text-blue-700 hover:bg-blue-100 cursor-pointer">
              <FileText className="w-4 h-4" /> Tesis (.docx)
            </button>
            <button onClick={exportExcel} className="flex items-center gap-2 px-3 py-2 rounded-md text-sm font-medium transition-colors bg-emerald-50 text-emerald-700 hover:bg-emerald-100 cursor-pointer">
              <FileSpreadsheet className="w-4 h-4" /> Base Datos (.xlsx)
            </button>
-           <button onClick={exportPdf} className="flex items-center gap-2 px-3 py-2 rounded-md text-sm font-medium transition-colors border border-slate-200 text-slate-600 hover:bg-slate-50 cursor-pointer">
+           <button disabled={loading || loadError} onClick={exportPdf} className="disabled:opacity-50 flex items-center gap-2 px-3 py-2 rounded-md text-sm font-medium transition-colors border border-slate-200 text-slate-600 hover:bg-slate-50 cursor-pointer">
              <Download className="w-4 h-4" /> Exportar Vista (PDF)
            </button>
         </div>
@@ -336,7 +260,7 @@ export default function Phase4Dashboard({ currentProjectId = 'default' }: Phase4
 
       <div id="dashboard-pdf-area" className="flex-1 overflow-auto bg-slate-50">
         {loading && (
-          <div className="absolute inset-0 z-50 bg-white/70 backdrop-blur-sm flex items-center justify-center pointer-events-none">
+          <div data-html2canvas-ignore="true" className="absolute inset-0 z-50 bg-white/70 backdrop-blur-sm flex items-center justify-center pointer-events-none">
              <div className="flex flex-col items-center gap-2 bg-white px-6 py-4 rounded-xl shadow-lg border border-slate-200">
                <Loader2 className="w-6 h-6 animate-spin text-indigo-600" />
                <span className="text-sm font-medium text-slate-700">Cargando datos cualitativos...</span>
@@ -344,7 +268,13 @@ export default function Phase4Dashboard({ currentProjectId = 'default' }: Phase4
           </div>
         )}
 
-        {viewMode === 'dashboard' && (
+        {loadError && (
+          <div role="alert" className="p-6 text-sm text-amber-900">
+            No se pudo cargar el informe.
+            <button onClick={() => setRetry(n => n + 1)} className="ml-3 font-semibold underline">Reintentar</button>
+          </div>
+        )}
+        {!loadError && viewMode === 'dashboard' && (
           <DashboardView 
             data={comparativeData} 
             filters={filters} 
@@ -352,7 +282,7 @@ export default function Phase4Dashboard({ currentProjectId = 'default' }: Phase4
             interviewees={interviewees}
           />
         )}
-        {viewMode === 'theme' && (
+        {!loadError && viewMode === 'theme' && (
           <ThemeReadingView 
             quotes={themeQuotes} 
             selectedTheme={selectedTheme} 
@@ -360,10 +290,10 @@ export default function Phase4Dashboard({ currentProjectId = 'default' }: Phase4
             allThemes={allThemes}
           />
         )}
-        {viewMode === 'interviewee' && (
+        {!loadError && viewMode === 'interviewee' && (
           <IntervieweeView interviewees={interviewees} />
         )}
-        {viewMode === 'network' && (
+        {!loadError && viewMode === 'network' && (
            <NetworkView data={relationsData} />
         )}
       </div>
@@ -475,32 +405,34 @@ function DashboardView({ data, filters, setFilters, interviewees }: any) {
 
       <div className="grid lg:grid-cols-2 gap-6">
         <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200">
-           <h3 className="font-semibold text-slate-800 mb-6">Frecuencia General de Temas</h3>
+           <h3 className="font-semibold text-slate-800 mb-6">Citas y participantes por tema</h3>
            <div className="h-80">
-              <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={0}>
-                 <BarChart data={data} layout="vertical" margin={{ left: 100 }}>
+              <ResponsiveContainer initialDimension={{ width: 320, height: 220 }} width="100%" height="100%" minWidth={0} minHeight={0}>
+                 <BarChart data={data} layout="vertical" margin={{ left: 0 }}>
                     <CartesianGrid strokeDasharray="3 3" horizontal={true} vertical={false} stroke="#E5E7EB"/>
                     <XAxis type="number" hide />
                     <YAxis dataKey="tema" type="category" axisLine={false} tickLine={false} width={100} tick={{ fontSize: 11, fill: '#64748b' }}/>
                     <RechartsTooltip cursor={{ fill: '#f8fafc' }} contentStyle={{ borderRadius: 8, border: 'none', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)' }} />
-                    <Bar dataKey="frecuencia" fill="#4f46e5" radius={[0, 4, 4, 0]} />
+                    <Legend />
+                    <Bar isAnimationActive={false} name="Participantes" dataKey="participantes" fill="#0d9488" radius={[0, 4, 4, 0]} />
+                    <Bar isAnimationActive={false} name="Citas" dataKey="frecuencia" fill="#4f46e5" radius={[0, 4, 4, 0]} />
                  </BarChart>
               </ResponsiveContainer>
            </div>
         </div>
 
         <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200">
-           <h3 className="font-semibold text-slate-800 mb-6">Comparativa Cruzada por Tema (España vs Italia)</h3>
+           <h3 className="font-semibold text-slate-800 mb-6">Citas por tema en España e Italia</h3>
            <div className="h-80">
-              <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={0}>
+              <ResponsiveContainer initialDimension={{ width: 320, height: 220 }} width="100%" height="100%" minWidth={0} minHeight={0}>
                  <BarChart data={data} margin={{ left: 20 }}>
                     <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E5E7EB"/>
                     <XAxis dataKey="tema" tick={{ fontSize: 11, fill: '#64748b' }} angle={-45} textAnchor="end" height={80}/>
                     <YAxis axisLine={false} tickLine={false} tick={{ fontSize: 11, fill: '#64748b' }}/>
                     <RechartsTooltip cursor={{ fill: '#f8fafc' }} contentStyle={{ borderRadius: 8, border: 'none', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)' }} />
                     <Legend verticalAlign="top" height={36} iconType="circle" />
-                    <Bar dataKey="frecuencia_espana" name="España" fill="#ec4899" radius={[4, 4, 0, 0]} />
-                    <Bar dataKey="frecuencia_italia" name="Italia" fill="#10b981" radius={[4, 4, 0, 0]} />
+                    <Bar isAnimationActive={false} dataKey="frecuencia_espana" name="España" fill="#ec4899" radius={[4, 4, 0, 0]} />
+                    <Bar isAnimationActive={false} dataKey="frecuencia_italia" name="Italia" fill="#10b981" radius={[4, 4, 0, 0]} />
                  </BarChart>
               </ResponsiveContainer>
            </div>
@@ -512,7 +444,7 @@ function DashboardView({ data, filters, setFilters, interviewees }: any) {
          <h3 className="font-semibold text-slate-800 mb-2">Espectro de Opinión y Posicionamiento de Entrevistados (Por País)</h3>
          <p className="text-xs text-slate-500 mb-6">Visualización del posicionamiento individual en base a su polaridad de opinión (Eje X: Crítico vs Favorable) y subjetividad (Eje Y: Objetivo vs Personal), segmentado por país.</p>
          <div className="h-96">
-            <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={0}>
+            <ResponsiveContainer initialDimension={{ width: 320, height: 220 }} width="100%" height="100%" minWidth={0} minHeight={0}>
                <ScatterChart margin={{ top: 20, right: 30, bottom: 20, left: 30 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
                   <XAxis 
@@ -537,7 +469,7 @@ function DashboardView({ data, filters, setFilters, interviewees }: any) {
                   <RechartsTooltip cursor={{ strokeDasharray: '3 3' }} contentStyle={{ borderRadius: 8, border: '1px solid #e2e8f0', fontSize: '11px' }} />
                   <ReferenceLine x={0} stroke="#94a3b8" strokeDasharray="5 5" label={{ value: "Neutro", position: "top", fill: "#94a3b8", fontSize: 10 }} />
                   <ReferenceLine y={0.5} stroke="#cbd5e1" strokeDasharray="3 3" />
-                  <Scatter name="Entrevistados" data={scatterData} fill="#4f46e5">
+                  <Scatter isAnimationActive={false} name="Entrevistados" data={scatterData} fill="#4f46e5">
                      {scatterData.map((entry: any, index: number) => (
                         <Cell key={`cell-${index}`} fill={entry.color} />
                      ))}
@@ -557,7 +489,7 @@ function DashboardView({ data, filters, setFilters, interviewees }: any) {
          <h3 className="font-semibold text-slate-800 mb-2">Espectro de Opinión y Posicionamiento de Entrevistados (Por Medio de Comunicación)</h3>
          <p className="text-xs text-slate-500 mb-6">Visualización del posicionamiento individual en base a su polaridad de opinión (Eje X: Crítico vs Favorable) y subjetividad (Eje Y: Objetivo vs Personal), segmentado por medio de comunicación.</p>
          <div className="h-96">
-            <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={0}>
+            <ResponsiveContainer initialDimension={{ width: 320, height: 220 }} width="100%" height="100%" minWidth={0} minHeight={0}>
                <ScatterChart margin={{ top: 20, right: 30, bottom: 20, left: 30 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
                   <XAxis 
@@ -582,7 +514,7 @@ function DashboardView({ data, filters, setFilters, interviewees }: any) {
                   <RechartsTooltip cursor={{ strokeDasharray: '3 3' }} contentStyle={{ borderRadius: 8, border: '1px solid #e2e8f0', fontSize: '11px' }} />
                   <ReferenceLine x={0} stroke="#94a3b8" strokeDasharray="5 5" label={{ value: "Neutro", position: "top", fill: "#94a3b8", fontSize: 10 }} />
                   <ReferenceLine y={0.5} stroke="#cbd5e1" strokeDasharray="3 3" />
-                  <Scatter name="Entrevistados" data={scatterDataMedia} fill="#4f46e5">
+                  <Scatter isAnimationActive={false} name="Entrevistados" data={scatterDataMedia} fill="#4f46e5">
                      {scatterDataMedia.map((entry: any, index: number) => (
                         <Cell key={`cell-${index}`} fill={entry.color} />
                      ))}
@@ -640,7 +572,7 @@ function ThemeReadingView({ quotes, selectedTheme, setSelectedTheme, allThemes }
             ) : (
               <div className="space-y-8">
                 {quotes.map((group: any) => (
-                  <div key={group.entrevistado} className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+                  <div key={group.id} className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
                      <div className="bg-slate-50 border-b border-slate-100 px-5 py-3 flex items-center justify-between">
                         <div className="flex items-center gap-3">
                            <div className="w-8 h-8 rounded-full bg-indigo-100 flex items-center justify-center text-indigo-700 font-bold text-sm">
@@ -658,9 +590,10 @@ function ThemeReadingView({ quotes, selectedTheme, setSelectedTheme, allThemes }
                      </div>
                      <div className="p-5 space-y-4">
                         {group.citas.map((cita: string, idx: number) => (
-                           <div key={idx} className="relative pl-4">
+                           <div key={group.reviews?.[idx]?.key || idx} className="relative pl-4">
                              <div className="absolute left-0 top-0 bottom-0 w-1 bg-indigo-200 rounded-full"></div>
                              <TranslatableQuote text={cita} />
+                             {group.reviews?.[idx]?.key && <QuoteReview review={group.reviews[idx]} />}
                            </div>
                         ))}
                      </div>
@@ -797,7 +730,7 @@ function IntervieweeView({ interviewees }: any) {
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-center">
                          {/* Gráfico de barras horizontal */}
                          <div className="h-56 relative" id="interviewee-themes-chart-wrapper">
-                           <ResponsiveContainer width="100%" height="100%">
+                           <ResponsiveContainer initialDimension={{ width: 320, height: 220 }} width="100%" height="100%">
                              <BarChart
                                data={processedChartData}
                                layout="vertical"
@@ -827,7 +760,7 @@ function IntervieweeView({ interviewees }: any) {
                                  ]}
                                  contentStyle={{ borderRadius: '8px', border: '1px solid #e2e8f0', fontSize: '11px' }}
                                />
-                               <Bar dataKey="value" fill="#4f46e5" radius={[0, 4, 4, 0]} cursor="pointer">
+                               <Bar isAnimationActive={false} dataKey="value" fill="#4f46e5" radius={[0, 4, 4, 0]} cursor="pointer">
                                  {processedChartData.map((entry: any, index: number) => {
                                    const isSelected = activeThemeFilter === entry.name;
                                    const baseColor = colors[index % colors.length];
@@ -898,7 +831,10 @@ function IntervieweeView({ interviewees }: any) {
                            </div>
                            <div className="space-y-3 pl-4 border-l-2" style={{ borderColor: themeColor }}>
                              {temaGroup.citas_textuales.map((cita: string, cIdx: number) => (
-                               <TranslatableQuote key={cIdx} text={cita} />
+                               <div key={temaGroup.reviews?.[cIdx]?.key || cIdx}>
+                                 <TranslatableQuote text={cita} />
+                                 {temaGroup.reviews?.[cIdx]?.key && <QuoteReview review={temaGroup.reviews[cIdx]} />}
+                               </div>
                              ))}
                            </div>
                          </div>

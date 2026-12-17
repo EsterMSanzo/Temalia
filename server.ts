@@ -1,3 +1,4 @@
+import { countryName, InvalidAnalysis, locateQuote, normalizeSource, promptVersion, quoteTiming, validTimes, validateAnalysis } from './research.ts';
 import express from "express";
 import type { Request, Response } from "express";
 import { createServer as createViteServer } from "vite";
@@ -8,21 +9,33 @@ import { exec } from "child_process";
 import multer from "multer";
 import mammoth from "mammoth";
 import dotenv from "dotenv";
-import { createRequire } from "module";
-const requireFunc = createRequire(process.cwd() + "/");
-const pdf = requireFunc("pdf-parse");
+import { ensureUploads, fingerprint, extractText, hasOriginal, originalPath, uploadDir } from './originals.ts';
 
 import { google } from "googleapis";
 import { GoogleGenAI, createPartFromUri } from "@google/genai";
-import db, { initDb } from "./db.ts";
-import { getQuotesByTheme, getComparativeAnalysis, getRelations, getAllThemes, getInterviewees } from "./analysisController.ts";
+import db, { initDb, nextAlias } from "./db.ts";
+import { attachReviews, getQuotesByTheme, getComparativeAnalysis, getRelations, getAllThemes, getInterviewees } from "./analysisController.ts";
 import { exportToWord, exportToExcel } from "./exportController.ts";
 
 dotenv.config({ path: [".env.local", ".env"] });
 
-const app = express();
+export const app = express();
+app.locals.createGemini = (apiKey: string) => new GoogleGenAI({ apiKey });
 const PORT = 3000;
-const UPLOAD_DIR = path.join(process.cwd(), "uploads");
+app.use((req, res, next) => {
+  const host = req.get('host');
+  const origin = req.get('origin');
+  if (!host || !/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(host) ||
+      (origin && origin !== 'http://' + host)) {
+    return res.sendStatus(403);
+  }
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  if (req.path.startsWith('/api/')) res.setHeader('Cache-Control', 'no-store');
+  next();
+});
+app.use(express.json({ limit: '50mb' }));
+app.use(express.urlencoded({ limit: '50mb', extended: true }));
+
 
 // Google only accepts localhost (not LAN IPs) as redirect, so Google Docs export works on the computer running the app.
 const GOOGLE_REDIRECT_URI = process.env.APP_URL ? `${process.env.APP_URL}/auth/google/callback` : `http://localhost:${PORT}/auth/google/callback`;
@@ -30,7 +43,7 @@ const GOOGLE_REDIRECT_URI = process.env.APP_URL ? `${process.env.APP_URL}/auth/g
 // Google sign-ins are kept per browser (cookie): each researcher uses the Client ID/Secret from their own Settings
 // and exports to their own account.
 // ponytail: kept in memory only, so everyone signs in again after the server restarts.
-type GoogleSession = { clientId: string; clientSecret: string; tokens?: any };
+type GoogleSession = { state?: string; expires: number; clientId: string; clientSecret: string; tokens?: any };
 const googleSessions = new Map<string, GoogleSession>();
 const SESSION_COOKIE = "temalia_sid";
 
@@ -46,7 +59,7 @@ function getSessionId(req: Request): string | undefined {
 
 function ensureSessionId(req: Request, res: Response): string {
   let sid = getSessionId(req);
-  if (!sid) {
+  if (!sid || !googleSessions.has(sid)) {
     sid = randomUUID();
     res.setHeader("Set-Cookie", `${SESSION_COOKIE}=${sid}; Path=/; HttpOnly; SameSite=Lax`);
   }
@@ -70,7 +83,10 @@ app.get("/api/auth/google/url", (req, res) => {
     return res.status(400).json({ error: "Google no está configurado: escribe tu Client ID y tu Client Secret en Ajustes." });
   }
   const sid = ensureSessionId(req, res);
-  const session: GoogleSession = { clientId, clientSecret };
+  for (const [id, value] of googleSessions) {
+    if (value.expires < Date.now()) googleSessions.delete(id);
+  }
+  const session: GoogleSession = { clientId, clientSecret, state: randomUUID(), expires: Date.now() + 600_000 };
   googleSessions.set(sid, session);
   const url = googleClient(session).generateAuthUrl({
     access_type: "offline",
@@ -78,7 +94,7 @@ app.get("/api/auth/google/url", (req, res) => {
       "https://www.googleapis.com/auth/documents",
       "https://www.googleapis.com/auth/drive.file"
     ],
-    state: sid,
+    state: session.state,
   });
   res.json({ url });
 });
@@ -91,11 +107,13 @@ app.get("/auth/google/callback", async (req, res) => {
   const { code, state } = req.query;
   const sid = getSessionId(req);
   const session = sid ? googleSessions.get(sid) : undefined;
-  if (!sid || state !== sid || !session) {
+  if (!session?.state || session.expires < Date.now() || state !== session.state || typeof code !== 'string' || !code) {
     return res.status(400).send("Sesión no válida. Vuelve a pulsar «Google Doc» en la app.");
   }
   try {
-    const { tokens } = await googleClient(session).getToken(code as string);
+    delete session.state;
+    const { tokens } = await googleClient(session).getToken(code);
+    session.expires = Date.now() + 3600_000;
     session.tokens = tokens;
     res.send(`
       <html>
@@ -120,16 +138,18 @@ app.get("/auth/google/callback", async (req, res) => {
 app.post("/api/export/google-docs", async (req, res) => {
   const sid = getSessionId(req);
   const session = sid ? googleSessions.get(sid) : undefined;
-  if (!session?.tokens) {
+  if (!session?.tokens || session.expires < Date.now()) {
     return res.status(401).json({ error: "No autenticado con Google" });
   }
 
-  const { interviewId } = req.body;
-  const interview: any = db.prepare('SELECT * FROM interviews WHERE id = ?').get(interviewId);
+  try {
+    const { interviewId } = req.body || {};
+    if (!interviewId || typeof interviewId !== 'string') return res.status(400).json({ error: 'Falta la entrevista.' });
+    const interview: any = db.prepare('SELECT * FROM interviews WHERE id = ?').get(interviewId);
 
-  if (!interview || !interview.analysis) {
-    return res.status(404).json({ error: "Entrevista o análisis no encontrado" });
-  }
+    if (!interview || !interview.analysis) {
+      return res.status(404).json({ error: "Entrevista o análisis no encontrado" });
+    }
 
     const analysis = JSON.parse(interview.analysis);
     const dateFormatted = interview.date && interview.date.split('T')[0].split('-').reverse().join('/');
@@ -145,37 +165,36 @@ app.post("/api/export/google-docs", async (req, res) => {
       `CITAS DESTACADAS\n${topQuotes.map((q: any) => `"${q.text}" (${q.context})`).join('\n\n') || 'Sin citas'}\n`,
     ].join('\n');
 
-    try {
-      // One client per request so two researchers exporting at once never swap accounts.
-      const auth = googleClient(session);
-      auth.setCredentials(session.tokens);
-      const docs = google.docs({ version: "v1", auth });
+    // One client per request so two researchers exporting at once never swap accounts.
+    const auth = googleClient(session);
+    auth.setCredentials(session.tokens);
+    const docs = google.docs({ version: "v1", auth });
 
-      // Create new document
-      const docResponse = await docs.documents.create({
-        requestBody: {
-          title: `Análisis Temalia: ${interview.name}`,
-        },
-      });
+    // Create new document
+    const docResponse = await docs.documents.create({
+      requestBody: {
+        title: `Análisis Temalia: ${interview.name}`,
+      },
+    });
 
-      const documentId = docResponse.data.documentId;
+    const documentId = docResponse.data.documentId;
 
-      // Insert everything at once, then style the title (index 1 is the start of a new doc's body)
-      const requests = [
-        {
-          insertText: {
-            location: { index: 1 },
-            text: body,
-          },
+    // Insert everything at once, then style the title (index 1 is the start of a new doc's body)
+    const requests = [
+      {
+        insertText: {
+          location: { index: 1 },
+          text: body,
         },
-        {
-          updateTextStyle: {
-            range: { startIndex: 1, endIndex: 1 + title.length },
-            textStyle: { bold: true, fontSize: { magnitude: 18, unit: 'PT' } },
-            fields: 'bold,fontSize',
-          },
+      },
+      {
+        updateTextStyle: {
+          range: { startIndex: 1, endIndex: 1 + title.length },
+          textStyle: { bold: true, fontSize: { magnitude: 18, unit: 'PT' } },
+          fields: 'bold,fontSize',
         },
-      ];
+      },
+    ];
 
     await docs.documents.batchUpdate({
       documentId: documentId as string,
@@ -184,62 +203,30 @@ app.post("/api/export/google-docs", async (req, res) => {
 
     res.json({ success: true, documentId, url: `https://docs.google.com/document/d/${documentId}/edit` });
   } catch (error: any) {
-    console.error("Export to Docs failed:", error);
-    res.status(500).json({ error: error.message });
+    res.status(500).json({ error: 'No se pudo crear el documento. Comprueba los permisos y vuelve a intentarlo.' });
   }
 });
-
-// Ensure upload directory exists
-if (!fs.existsSync(UPLOAD_DIR)) {
-  fs.mkdirSync(UPLOAD_DIR, { recursive: true });
-}
 
 // Multer config
 const storage = multer.diskStorage({
   destination: (req, file, cb) => {
-    cb(null, UPLOAD_DIR);
+    try { ensureUploads(); cb(null, uploadDir); }
+    catch (error) { cb(error as Error, ''); }
   },
   filename: (req, file, cb) => {
-    const uniqueSuffix = Date.now() + "-" + Math.round(Math.random() * 1e9);
-    cb(null, uniqueSuffix + "-" + file.originalname);
-  },
-});
-
-const upload = multer({ 
-  storage,
-  limits: {
-    fileSize: 50 * 1024 * 1024 // 50MB
-  },
-  fileFilter: (req, file, cb) => {
-    const allowedTypes = [
-      'application/pdf', 
-      'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 
-      'text/plain',
-      'audio/mpeg',
-      'audio/mp3',
-      'audio/wav',
-      'audio/x-wav',
-      'audio/mp4',
-      'audio/aac',
-      'audio/ogg',
-      'audio/webm',
-      'audio/x-m4a',
-      'audio/m4a'
-    ];
-    
-    const fileExt = path.extname(file.originalname).toLowerCase();
-    const allowedExts = ['.pdf', '.docx', '.txt', '.mp3', '.wav', '.m4a', '.aac', '.ogg', '.webm'];
-
-    if (allowedTypes.includes(file.mimetype) || allowedExts.includes(fileExt)) {
-      cb(null, true);
-    } else {
-      cb(new Error(`Invalid file type (${file.mimetype}). Only PDF, DOCX, TXT, and common audio formats are allowed.`));
-    }
+    cb(null, randomUUID() + path.extname(file.originalname).toLowerCase());
   }
 });
 
-app.use(express.json({ limit: "50mb" }));
-app.use(express.urlencoded({ limit: "50mb", extended: true }));
+const upload = multer({
+  storage,
+  limits: { fileSize: 50 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    const ext = path.extname(file.originalname).toLowerCase();
+    if (['.pdf', '.docx', '.txt'].includes(ext) || AUDIO_MIME[ext]) cb(null, true);
+    else cb(new Error('Formato no admitido. Sube PDF, DOCX, TXT o audio compatible.'));
+  }
+});
 
 /**
  * Robust wrapper to call Gemini API with retry logic and fallback models.
@@ -272,7 +259,7 @@ async function callGeminiWithRetryAndFallback(
         });
         if (res && res.text) {
           console.log(`[Gemini Retry Helper] Success using model: ${model}`);
-          return res;
+          return { text: res.text, model: res.modelVersion || model };
         }
         throw new Error("Empty response from Gemini model " + model);
       } catch (err: any) {
@@ -308,17 +295,6 @@ async function callGeminiWithRetryAndFallback(
   throw lastError || new Error("Failed to call Gemini API after trying multiple models and retrying.");
 }
 
-/** Extracts the full text of a document interview (PDF, DOCX or TXT). */
-async function extractText(interview: any): Promise<string> {
-  if (interview.mimetype === "application/vnd.openxmlformats-officedocument.wordprocessingml.document") {
-    return (await mammoth.extractRawText({ path: interview.file_path })).value;
-  }
-  if (interview.mimetype === "application/pdf") {
-    return (await pdf(fs.readFileSync(interview.file_path))).text;
-  }
-  return fs.readFileSync(interview.file_path, "utf-8");
-}
-
 // Browsers report audio types inconsistently, so the extension decides.
 // ponytail: Gemini documents WAV, MP3, AIFF, AAC, OGG and FLAC; .m4a/.webm may be refused by the model.
 const AUDIO_MIME: Record<string, string> = {
@@ -327,7 +303,18 @@ const AUDIO_MIME: Record<string, string> = {
 };
 
 /** Strips the real name out of extractedMetadata, applies the other detected metadata and stores the analysis and its quotes. */
-function saveAnalysis(interview: any, analysis: any) {
+function saveAnalysis(interview: any, analysis: any, sourceText: string, model: string | null) {
+  validateAnalysis(analysis, !!interview.is_audio);
+  analysis.provenance = {
+    model, promptVersion: model ? promptVersion : null, savedAt: new Date().toISOString(),
+    source: interview.is_audio ? 'transcript' : 'document'
+  };
+  const timings = analysis.analisis_tematico.map(group => {
+    const ranges = group.citas_textuales.map((_, i) => interview.is_audio ? quoteTiming(group, i, model) : null);
+    delete group.marcas_segundos;
+    return ranges;
+  });
+  const corpus = normalizeSource(interview.is_audio ? analysis.transcription! : sourceText);
   const meta = analysis.extractedMetadata || {};
   // The real name lives only in real_name: it is never sent to the browser or exported.
   const realName = typeof meta.name === 'string' && meta.name.trim() ? meta.name.trim() : (interview.real_name || null);
@@ -349,16 +336,36 @@ function saveAnalysis(interview: any, analysis: any) {
       WHERE id = ?
     `).run(JSON.stringify(analysis), source, country, date, textPreview, realName, interview.id);
 
-    db.prepare(`DELETE FROM quotes WHERE interview_id = ?`).run(interview.id);
+    // Identical citations can retain human decisions only when their source is unchanged.
+    const previous = interview.analysis ? JSON.parse(interview.analysis) : null;
+    const retain = interview.is_audio ? previous?.transcription === analysis.transcription : !!interview.original_sha256;
+    type Decision = { tema: string; cita: string; status: string; date: string | null; audio_range: string | null; review_log: string };
+    const decisions = new Map<string, Decision[]>();
+    if (retain) {
+      const rows = db.prepare(`SELECT tema, cita, review_status AS status, reviewed_at AS date, audio_range, review_log
+        FROM quotes WHERE interview_id = ? ORDER BY id`).all(interview.id) as Decision[];
+      for (const row of rows) {
+        const key = JSON.stringify([row.tema, row.cita]);
+        const queue = decisions.get(key) || [];
+        queue.push(row);
+        decisions.set(key, queue);
+      }
+    }
+    db.prepare('DELETE FROM quotes WHERE interview_id = ?').run(interview.id);
 
-    if (Array.isArray(analysis.analisis_tematico)) {
-      const insertQuote = db.prepare(`INSERT INTO quotes (interview_id, tema, cita) VALUES (?, ?, ?)`);
-      for (const item of analysis.analisis_tematico) {
-        if (item.tema && Array.isArray(item.citas_textuales)) {
-          for (const cita of item.citas_textuales) {
-            insertQuote.run(interview.id, item.tema, cita);
-          }
-        }
+    const insert = db.prepare(`INSERT INTO quotes
+      (interview_id, tema, cita, review_key, source_match, review_status, reviewed_at, audio_range, review_log, source_count)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+    for (const [g, group] of analysis.analisis_tematico.entries()) {
+      for (const [i, quote] of group.citas_textuales.entries()) {
+        const prior = decisions.get(JSON.stringify([group.tema, quote]))?.shift();
+        const { match, count } = locateQuote(corpus, quote);
+        const suggested = match === 'missing' ? null : timings[g][i];
+        const existing = prior?.audio_range ? JSON.parse(prior.audio_range) : null;
+        const edited = prior && JSON.parse(prior.review_log).some((event: object) => 'timing' in event);
+        const timing = edited || (prior?.status === 'confirmed' && existing) ? existing : suggested ?? existing;
+        insert.run(interview.id, group.tema, quote, randomUUID(), match,
+          prior?.status || 'pending', prior?.date || null, timing ? JSON.stringify(timing) : null, prior?.review_log || '[]', count);
       }
     }
   })();
@@ -392,23 +399,37 @@ function resolveGeminiKey(req: Request): string {
   return apiKey;
 }
 
+const listFields = `id, name, source, country, date, created_at AS createdAt, status,
+  is_audio, mimetype, cargo, medio, linea_editorial, idioma_original, pais, tipo_medio, sexo, file_path, original_sha256`;
+
+function publicInterview(row: any) {
+  const { file_path, original_sha256, is_audio, aliasCount, ...fields } = row;
+  return { ...fields, isAudio: !!is_audio, missingOriginal: !hasOriginal(file_path), canVerifyOriginal: !!original_sha256, duplicateAlias: aliasCount > 1 };
+}
+
+app.get('/api/interviews/:id/analysis', (req, res) => {
+  const row = db.prepare('SELECT analysis FROM interviews WHERE id = ? AND project_id = ?')
+    .get(req.params.id, req.query.project_id || 'default') as { analysis: string } | undefined;
+  if (!row?.analysis) return res.sendStatus(404);
+  try {
+    const analysis = JSON.parse(row.analysis);
+    attachReviews(req.params.id, analysis.analisis_tematico);
+    res.json(analysis);
+  }
+  catch { res.status(422).json({ error: 'Análisis ilegible.' }); }
+});
+
 /**
  * Retrieves a list of all interviews, ordered by date descending.
  */
 app.get("/api/interviews", (req: Request, res: Response) => {
   try {
     const projectId = (req.query.project_id || req.headers['x-project-id'] || 'default') as string;
-    const allInterviews = db.prepare('SELECT * FROM interviews WHERE project_id = ? ORDER BY date DESC').all(projectId);
-    const formattedInterviews = allInterviews.map(({ real_name, ...i }: any) => ({
-      ...i,
-      originalName: i.original_name,
-      filePath: i.file_path,
-      textPreview: i.text_preview,
-      createdAt: i.created_at,
-      isAudio: !!i.is_audio,
-      analysis: i.analysis ? JSON.parse(i.analysis) : null
-    }));
-    res.json(formattedInterviews);
+    const rows = db.prepare(`
+      SELECT ${listFields}, COUNT(*) OVER (PARTITION BY name) AS aliasCount
+      FROM interviews WHERE project_id = ? ORDER BY date DESC
+    `).all(projectId);
+    res.json(rows.map(publicInterview));
   } catch (error: any) {
     console.error("List error:", error);
     res.status(500).json({ error: "Failed to fetch interviews" });
@@ -419,7 +440,7 @@ app.get("/api/interviews", (req: Request, res: Response) => {
  * Upload route for new interviews. 
  * Supports files (PDF, DOCX, TXT, Audio) and handles preliminary text extraction for previews.
  */
-app.post("/api/upload", (req, res, next) => {
+const receiveFile: express.RequestHandler = (req, res, next) => {
   upload.single("file")(req, res, (err) => {
     if (err instanceof multer.MulterError) {
       return res.status(400).json({ error: "Multer error: " + err.message });
@@ -428,102 +449,112 @@ app.post("/api/upload", (req, res, next) => {
     }
     next();
   });
-}, async (req: any, res: Response) => {
-  console.log(`Upload request: ${req.file?.originalname} (${req.file?.mimetype})`);
+};
+
+app.post('/api/interviews/:id/original', receiveFile, async (req, res) => {
+  const file = req.file;
+  if (!file) return res.status(400).json({ error: 'Selecciona el original.' });
+  let linked = false;
   try {
-    if (!req.file) {
-      console.log("Upload failed: No file in request");
-      return res.status(400).json({ error: "No file uploaded" });
+    const row = db.prepare(`SELECT file_path, original_sha256, is_audio, mimetype, original_name
+      FROM interviews WHERE id = ? AND project_id = ?`).get(req.params.id, req.body.project_id) as
+      { file_path: string | null; original_name: string | null; original_sha256?: string; is_audio: number; mimetype: string } | undefined;
+    if (!row) return res.status(404).json({ error: 'Entrevista no encontrada.' });
+    if (hasOriginal(row.file_path || '')) return res.status(409).json({ error: 'La entrevista ya tiene un original.' });
+    const ext = path.extname(file.filename);
+    const previous = path.extname(row.file_path || row.original_name || '').toLowerCase();
+    if ((previous ? ext !== previous : row.mimetype !== file.mimetype) || !!AUDIO_MIME[ext] !== !!row.is_audio || !file.size)
+      return res.status(422).json({ error: 'Elige un archivo del mismo formato que el original.' });
+    const hash = fingerprint(file.filename);
+    if (row.original_sha256 ? row.original_sha256 !== hash : req.body.confirm !== 'true')
+      return res.status(422).json({ error: 'No se ha podido confirmar que sea el mismo original.' });
+    if (!row.original_sha256 && !row.is_audio) await extractText({ file_path: file.filename, mimetype: row.mimetype });
+    if (!hasOriginal(row.file_path || '')) {
+      linked = db.prepare(`UPDATE interviews SET file_path = ?, original_sha256 = ?
+        WHERE id = ? AND file_path IS ?`).run(file.filename, hash, req.params.id, row.file_path).changes === 1;
     }
-
-    let textPreview = "";
-    const isAudio = req.file.mimetype.startsWith('audio/') || ['.mp3', '.wav', '.m4a', '.aac', '.ogg', '.webm'].includes(path.extname(req.file.originalname).toLowerCase());
-
-    if (!isAudio) {
-      console.log("Processing document file...");
-      try {
-        if (req.file.mimetype === "application/pdf") {
-          const dataBuffer = fs.readFileSync(req.file.path);
-          const data = await pdf(dataBuffer);
-          if (!data || typeof data.text !== 'string') {
-            throw new Error('Could not extract text from PDF');
-          }
-          textPreview = data.text.substring(0, 500);
-        } else if (req.file.mimetype === "application/vnd.openxmlformats-officedocument.wordprocessingml.document") {
-          const result = await mammoth.extractRawText({ path: req.file.path });
-          textPreview = result.value.substring(0, 500);
-        } else {
-          textPreview = fs.readFileSync(req.file.path, "utf-8").substring(0, 500);
-        }
-      } catch (procErr: any) {
-        console.error("File processing error:", procErr);
-        textPreview = "[Error al extraer vista previa del texto]";
-      }
-    } else {
-      console.log("Audio file detected.");
-      textPreview = "[Archivo de audio detectado. Se transcribirá mediante Gemini]";
-    }
-
-    const projectId = (req.body.project_id || req.headers['x-project-id'] || 'default') as string;
-    // Auto-Anonymization System
-    const countRow = db.prepare('SELECT COUNT(*) as count FROM interviews WHERE project_id = ?').get(projectId) as { count: number };
-    const nextCount = countRow.count + 1;
-    const aliasName = `Entrevistado ${nextCount}`;
-
-    const interview = {
-      id: req.file.filename,
-      name: aliasName,
-      source: req.body.source || "Desconocido",
-      country: req.body.country || req.body.pais || "Desconocido",
-      date: req.body.date || new Date().toISOString(),
-      originalName: req.file.originalname,
-      filePath: req.file.path,
-      mimetype: req.file.mimetype,
-      isAudio: isAudio ? 1 : 0,
-      textPreview,
-      status: 'pending',
-      cargo: req.body.cargo || null,
-      medio: req.body.medio || null,
-      linea_editorial: req.body.linea_editorial || null,
-      idioma_original: req.body.idioma_original || null,
-      pais: req.body.pais || req.body.country || null,
-      tipo_medio: req.body.tipo_medio || null,
-      sexo: req.body.sexo || null,
-      projectId
-    };
-
-    console.log("Saving to database...");
-    db.prepare(`
-      INSERT INTO interviews (id, name, source, country, date, original_name, file_path, mimetype, is_audio, text_preview, status, cargo, medio, linea_editorial, idioma_original, pais, tipo_medio, sexo, project_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      interview.id, 
-      interview.name, 
-      interview.source, 
-      interview.country, 
-      interview.date, 
-      interview.originalName, 
-      interview.filePath, 
-      interview.mimetype, 
-      interview.isAudio, 
-      interview.textPreview, 
-      interview.status,
-      interview.cargo,
-      interview.medio,
-      interview.linea_editorial,
-      interview.idioma_original,
-      interview.pais,
-      interview.tipo_medio,
-      interview.sexo,
-      interview.projectId
-    );
-
-    console.log("Upload successful:", interview.id);
-    res.json(interview);
-  } catch (err: any) {
-    console.error("Upload route error:", err);
-    res.status(500).json({ error: err.message });
+    if (!linked) return res.status(409).json({ error: 'El original ha cambiado. Actualiza la lista.' });
+    res.json({ success: true });
+  } catch {
+    res.status(422).json({ error: 'No se pudo vincular el archivo. Comprueba el formato y el contenido.' });
+  } finally {
+    if (!linked) fs.rmSync(file.path, { force: true });
   }
+});
+
+app.post('/api/upload', receiveFile, async (req: any, res: Response) => {
+  if (!req.file) return res.status(400).json({ error: 'Falta el archivo.' });
+  const ext = path.extname(req.file.filename);
+  const isAudio = !!AUDIO_MIME[ext];
+  const mimetype = AUDIO_MIME[ext] || (ext === '.pdf' ? 'application/pdf' :
+    ext === '.docx' ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' : 'text/plain');
+  try {
+    if (!isAudio) await extractText({ file_path: req.file.filename, mimetype });
+  } catch (error) {
+    fs.rmSync(req.file.path, { force: true });
+    const message = ext === '.pdf' && error instanceof Error && !('code' in error)
+      ? error.message : 'No se pudo extraer texto del documento. Comprueba el formato y el contenido.';
+    return res.status(422).json({ error: message });
+  }
+
+  let saved;
+  try {
+    const projectId = (req.body.project_id || req.headers['x-project-id'] || 'default') as string;
+    const hash = fingerprint(req.file.filename);
+    saved = db.transaction(() => {
+      const interview = {
+        id: randomUUID(),
+        name: nextAlias(projectId),
+        source: req.body.source || "Desconocido",
+        country: req.body.country || req.body.pais || "Desconocido",
+        date: req.body.date || new Date().toISOString(),
+        filePath: req.file.filename,
+        mimetype,
+        isAudio: isAudio ? 1 : 0,
+        status: 'pending',
+        cargo: req.body.cargo || null,
+        medio: req.body.medio || null,
+        linea_editorial: req.body.linea_editorial || null,
+        idioma_original: req.body.idioma_original || null,
+        pais: req.body.pais || req.body.country || null,
+        tipo_medio: req.body.tipo_medio || null,
+        sexo: req.body.sexo || null,
+        projectId
+      };
+
+      db.prepare(`
+        INSERT INTO interviews (id, name, source, country, date, original_name, file_path, mimetype, is_audio, text_preview, status, cargo, medio, linea_editorial, idioma_original, pais, tipo_medio, sexo, project_id, original_sha256)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        interview.id,
+        interview.name,
+        interview.source,
+        interview.country,
+        interview.date,
+        null,
+        interview.filePath,
+        interview.mimetype,
+        interview.isAudio,
+        null,
+        interview.status,
+        interview.cargo,
+        interview.medio,
+        interview.linea_editorial,
+        interview.idioma_original,
+        interview.pais,
+        interview.tipo_medio,
+        interview.sexo,
+        interview.projectId,
+        hash
+      );
+
+      return db.prepare(`SELECT ${listFields} FROM interviews WHERE id = ?`).get(interview.id);
+    }).immediate();
+  } catch {
+    fs.rmSync(req.file.path, { force: true });
+    return res.status(500).json({ error: 'No se pudo guardar la entrevista. Comprueba el proyecto y el espacio disponible.' });
+  }
+  res.json(publicInterview(saved));
 });
 
 /**
@@ -535,18 +566,24 @@ app.get("/api/interviews/:id/file", async (req: Request, res: Response) => {
   if (!interview) return res.status(404).json({ error: "Interview not found" });
   
   try {
+    if (interview.is_audio) {
+      const file = originalPath(interview.file_path);
+      res.type(AUDIO_MIME[path.extname(file).toLowerCase()] || 'application/octet-stream');
+      return res.sendFile(file, { cacheControl: false });
+    }
     // If it's a DOCX, Gemini doesn't support it natively, so we serve the extracted text as text/plain
     if (interview.mimetype === "application/vnd.openxmlformats-officedocument.wordprocessingml.document") {
-      const result = await mammoth.extractRawText({ path: interview.file_path });
+      const result = await mammoth.extractRawText({ path: originalPath(interview.file_path) });
       res.setHeader('Content-Type', 'text/plain');
       res.send(result.value);
     } else {
-      const fileBuffer = fs.readFileSync(interview.file_path);
+      const fileBuffer = fs.readFileSync(originalPath(interview.file_path));
+      res.setHeader('Content-Disposition', 'attachment');
       res.setHeader('Content-Type', interview.mimetype || 'application/octet-stream');
       res.send(fileBuffer);
     }
   } catch (err: any) {
-    res.status(500).json({ error: "Error processing file: " + err.message });
+    res.status(500).json({ error: "No se pudo abrir el original. Comprueba la carpeta uploads." });
   }
 });
 
@@ -565,8 +602,8 @@ app.get("/api/interviews/:id/text", async (req: Request, res: Response) => {
     }
     res.json({ text: await extractText(interview) });
   } catch (err: any) {
-    console.error("Text extraction error:", err);
-    res.status(500).json({ error: "Failed to extract text: " + err.message });
+    console.warn("No se pudo leer el original de la entrevista", req.params.id);
+    res.status(500).json({ error: "No se pudo extraer el texto del original." });
   }
 });
 
@@ -574,15 +611,91 @@ app.get("/api/interviews/:id/text", async (req: Request, res: Response) => {
 /**
  * Updates an interview record with the resulting analysis and extracted metadata.
  */
-app.post("/api/interviews/:id/analysis", (req: Request, res: Response) => {
+app.post("/api/interviews/:id/analysis", async (req: Request, res: Response) => {
   const interview: any = db.prepare('SELECT * FROM interviews WHERE id = ?').get(req.params.id);
   if (!interview) return res.status(404).json({ error: "Interview not found" });
   
-  const analysis = req.body.analysis;
-  if (!analysis || typeof analysis !== 'object') {
-    return res.status(400).json({ error: "Missing analysis" });
+  try {
+    const analysis = req.body?.analysis;
+    validateAnalysis(analysis, !!interview.is_audio);
+    if (interview.original_sha256 && fingerprint(interview.file_path) !== interview.original_sha256)
+      return res.status(409).json({ error: 'El archivo ha cambiado. Comprueba el original.' });
+    const text = interview.is_audio ? '' : await extractText(interview);
+    res.json(saveAnalysis(interview, analysis, text, null));
+  } catch (error) {
+    res.status(422).json({ error: error instanceof InvalidAnalysis ? error.message : 'No se pudo comprobar el original o guardar el análisis.' });
   }
-  res.json(saveAnalysis(interview, analysis));
+});
+
+app.get('/api/quotes/:key/context', async (req, res) => {
+  const row = db.prepare(`SELECT q.cita, q.review_status, q.audio_range, q.review_log, i.id, i.file_path, i.mimetype,
+    i.original_sha256, i.is_audio, i.analysis FROM quotes q JOIN interviews i ON i.id = q.interview_id
+    WHERE q.review_key = ?`).get(req.params.key) as any;
+  if (!row) return res.sendStatus(404);
+  try {
+    const available = hasOriginal(row.file_path);
+    if (available && row.original_sha256 && fingerprint(row.file_path) !== row.original_sha256)
+      return res.status(409).json({ error: 'El archivo ha cambiado desde su registro. Comprueba el original.' });
+    const text = row.is_audio ? JSON.parse(row.analysis).transcription : await extractText(row);
+    if (!text) throw new Error();
+    const history = JSON.parse(row.review_log);
+    const savedOccurrence = history.at(-1)?.occurrence;
+    const occurrence = Number(req.query.occurrence ?? savedOccurrence ?? 1);
+    if (!Number.isSafeInteger(occurrence) || occurrence < 1) return res.sendStatus(400);
+    const source = normalizeSource(text);
+    let result = locateQuote(source, row.cita, occurrence);
+    if (occurrence > Math.max(1, result.count)) {
+      if (req.query.occurrence !== undefined) return res.sendStatus(404);
+      result = locateQuote(source, row.cita);
+    }
+    db.prepare('UPDATE quotes SET source_match = ?, source_count = ? WHERE review_key = ?').run(result.match, result.count, req.params.key);
+    res.json({ ...result, timing: row.audio_range ? JSON.parse(row.audio_range) : null,
+      history, savedOccurrence, status: row.review_status, source: row.is_audio ? 'transcript' : 'document',
+      audio: row.is_audio && available ? '/api/interviews/' + row.id + '/file' : null });
+  } catch {
+    res.status(422).json({ error: 'Fuente no disponible. Revisa la transcripción o vincula el original en Entrevistas.' });
+  }
+});
+
+function reviewEvent(key: string, occurrence: unknown, change: object) {
+  const row = db.prepare(`SELECT source_count, json_extract(review_log, '$[#-1].occurrence') AS previous
+    FROM quotes WHERE review_key = ?`).get(key) as { source_count: number; previous?: number } | undefined;
+  if (occurrence !== undefined && (typeof occurrence !== 'number' || !Number.isSafeInteger(occurrence) ||
+      occurrence < 1 || occurrence > (row?.source_count ?? 0))) return null;
+  const position = row && row.source_count > 1 ? occurrence ?? row.previous : undefined;
+  return JSON.stringify({ ...change, occurrence: position });
+}
+
+app.put('/api/quotes/:key/review', (req, res) => {
+  const occurrence = req.body?.occurrence;
+  const status = req.body?.status;
+  if (!['confirmed', 'flagged', 'pending'].includes(status)) return res.sendStatus(400);
+  const at = new Date().toISOString();
+  const reviewedAt = status === 'pending' ? null : at;
+  const event = reviewEvent(req.params.key, occurrence, { at, status });
+  if (!event) return res.sendStatus(400);
+  const row = db.prepare(`UPDATE quotes SET review_status = ?, reviewed_at = ?,
+    review_log = json_insert(review_log, '$[#]', json(?)) WHERE review_key = ? RETURNING review_log`)
+    .get(status, reviewedAt, event, req.params.key) as { review_log: string } | undefined;
+  if (!row) return res.sendStatus(404);
+  res.json({ status, reviewedAt, history: JSON.parse(row.review_log) });
+});
+
+app.put('/api/quotes/:key/timing', (req, res) => {
+  const { start, end, duration, clear } = req.body || {};
+  if (clear !== true && (!validTimes(start, end) || !Number.isFinite(duration) || end > duration))
+    return res.status(422).json({ error: 'Elige un inicio y un fin dentro de la grabación.' });
+  const timing = clear === true ? null : { start, end, origin: 'manual' };
+  const occurrence = req.body?.occurrence;
+  const event = reviewEvent(req.params.key, occurrence, { at: new Date().toISOString(), timing });
+  if (!event) return res.sendStatus(400);
+  const row = db.prepare(`UPDATE quotes SET audio_range = ?,
+    review_log = json_insert(review_log, '$[#]', json(?))
+    WHERE review_key = ? AND interview_id IN (SELECT id FROM interviews WHERE is_audio = 1)
+    RETURNING review_log`).get(timing ? JSON.stringify(timing) : null, event, req.params.key) as
+    { review_log: string } | undefined;
+  if (!row) return res.sendStatus(404);
+  res.json({ timing, history: JSON.parse(row.review_log) });
 });
 
 /**
@@ -598,6 +711,8 @@ app.post("/api/interviews/:id/analyze", async (req: Request, res: Response) => {
   try {
     // 1. Extract text (audio goes to Gemini as a file and is transcribed there)
     const isAudio = !!interview.is_audio;
+    if (interview.original_sha256 && fingerprint(interview.file_path) !== interview.original_sha256)
+      return res.status(409).json({ error: 'El archivo ha cambiado desde su registro. Comprueba el original.' });
     const textForAnalysis = isAudio ? "" : await extractText(interview);
 
     // 2. Call Gemini API server-side
@@ -615,12 +730,13 @@ app.post("/api/interviews/:id/analyze", async (req: Request, res: Response) => {
       REQUERIMIENTOS:
       1. TRADUCCIÓN Y NORMALIZACIÓN:
          - Identifica el idioma original del texto.
-         - Si el texto está en italiano (u otro idioma), TRADUCE TODO EL ANÁLISIS Y LAS CITAS EXCLUSIVAMENTE AL ESPAÑOL.
-         - Al extraer citas, ignora y limpia las muletillas propias del lenguaje hablado ("eh", "este", "bueno", "o sea", "ah") manteniendo intacto el significado original y el tono.
-         
-      2. EXTRACCIÓN TIPO NVIVO (CORE):
-         - Extrae las citas literales más relevantes. No te limites a resumir; tu principal valor es identificar los fragmentos exactos (limpios) que demuestran posturas o revelaciones clave.
-         
+         - Redacta en español el resumen, los temas y las interpretaciones.
+         - Conserva cada cita en el idioma de la fuente y con sus palabras exactas.
+
+      2. EXTRACCIÓN TIPO NVIVO:
+         - Copia fragmentos continuos, sin traducir, corregir ni quitar muletillas. Para audio, usa la transcripción.
+         - Evita fragmentos identificativos. Si no existen citas relevantes devuelve analisis_tematico como [].
+
       3. CLASIFICACIÓN TEMÁTICA:
          - Categoriza cada cita extraída priorizando estrictamente los siguientes temas predefinidos:
            ${TEMAS_PERMITIDOS.join(', ')}.
@@ -632,6 +748,7 @@ app.post("/api/interviews/:id/analyze", async (req: Request, res: Response) => {
 ${isAudio ? `
       5. AUDIO:
          - El material es una grabación de audio. Transcríbela completa en su idioma original en el campo "transcription" (respetando la regla de anonimato) y haz el análisis sobre esa transcripción.
+         - Por cada tema devuelve marcas_segundos con una entrada por cita en el mismo orden. Usa inicio y fin en segundos desde el comienzo del audio, como números, nunca como minutos. Si no puedes ubicar una cita con confianza usa null en su posición. No inventes tiempos.
 ` : ''}
       Metadatos de entrada iniciales:
       Título: ${interview.name || 'Desconocido'}
@@ -647,7 +764,8 @@ ${isAudio ? `
         "analisis_tematico": [
           { 
             "tema": "Tema de la lista o emergente", 
-            "citas_textuales": ["Cita literal limpia 1", "Cita literal limpia 2"] 
+            "citas_textuales": ["Cita literal 1", "Cita literal 2"]${isAudio ? `,
+            "marcas_segundos": [{"inicio": 12.5, "fin": 17.8}, null]` : ''}
           }
         ],
         "emergentThemesDetected": ["Tema emergente 1", "Tema emergente 2"],
@@ -658,7 +776,7 @@ ${isAudio ? `
         },
         "keywords": ["palabra1", "palabra2"],
         "topQuotes": [
-          { "text": "Cita destacada limpia y en español", "context": "Contexto de qué se hablaba" }
+          { "text": "Cita literal en su idioma original", "context": "Contexto de qué se hablaba" }
         ],
         "insights": [
           "Insight clave 1",
@@ -679,14 +797,14 @@ ${isAudio ? `
       IMPORTANTE: No incluyas texto fuera del JSON. Devuelve únicamente el JSON estructural.
     `;
 
-    const ai = new GoogleGenAI({ apiKey: resolveGeminiKey(req) });
+    const ai = app.locals.createGemini(resolveGeminiKey(req));
     let uploadedFileName: string | undefined;
     let geminiRes: any;
     try {
       let materialPart: any;
       if (isAudio) {
         const mimeType = AUDIO_MIME[path.extname(interview.original_name || interview.file_path).toLowerCase()] || interview.mimetype;
-        let file = await ai.files.upload({ file: interview.file_path, config: { mimeType } });
+        let file = await ai.files.upload({ file: originalPath(interview.file_path), config: { mimeType } });
         uploadedFileName = file.name;
         // Audio is usually ready at once; wait up to ~60 s if Gemini is still processing it.
         for (let i = 0; i < 30 && file.state === 'PROCESSING'; i++) {
@@ -720,46 +838,15 @@ ${isAudio ? `
       throw new Error("No response from Gemini");
     }
 
-    let rawText = geminiRes.text.trim();
-    
-    // Attempt to extract the JSON object/array bounds from the response.
-    // This is extremely robust against trailing comments, markdown backticks, or other non-JSON characters.
-    const firstBrace = rawText.indexOf('{');
-    const firstBracket = rawText.indexOf('[');
-    let startIdx = -1;
-    let endIdx = -1;
-
-    if (firstBrace !== -1 && (firstBracket === -1 || firstBrace < firstBracket)) {
-      startIdx = firstBrace;
-      endIdx = rawText.lastIndexOf('}');
-    } else if (firstBracket !== -1) {
-      startIdx = firstBracket;
-      endIdx = rawText.lastIndexOf(']');
-    }
-
-    if (startIdx !== -1 && endIdx !== -1 && endIdx > startIdx) {
-      rawText = rawText.substring(startIdx, endIdx + 1);
-    } else {
-      // Fallback to markdown code block extraction if bounds extraction failed
-      const codeBlockMatch = rawText.match(/```(?:json)?\n([\s\S]*?)\n```/);
-      if (codeBlockMatch) {
-        rawText = codeBlockMatch[1];
-      } else {
-        rawText = rawText.replace(/^```json\s*/i, "").replace(/\s*```$/i, "").trim();
-      }
-    }
-
     let analysis;
     try {
-      analysis = JSON.parse(rawText);
-    } catch (e: any) {
-      console.error("Failed to parse cleaned Gemini JSON response:", e);
-      console.error("Cleaned raw text was:", rawText);
-      throw new Error(`Invalid JSON structure received from model: ${e.message}`);
+      analysis = JSON.parse(geminiRes.text.trim());
+    } catch {
+      throw new InvalidAnalysis();
     }
-
-    res.json(saveAnalysis(interview, analysis));
+    res.json(saveAnalysis(interview, analysis, textForAnalysis, geminiRes.model));
   } catch (error: any) {
+    if (error instanceof InvalidAnalysis) return res.status(422).json({ error: error.message });
     console.error("Server-side Analysis failed:", error);
     res.status(500).json({ error: error.message || "Failed to analyze interview on server" });
   }
@@ -788,7 +875,7 @@ app.post("/api/interviews/:id/chat", async (req: Request, res: Response) => {
       Responde de forma profesional y periodística. Solo responde preguntas basadas en el contexto de la entrevista o el análisis cualitativo.
     `;
 
-    const ai = new GoogleGenAI({ apiKey: resolveGeminiKey(req) });
+    const ai = app.locals.createGemini(resolveGeminiKey(req));
     const geminiRes = await callGeminiWithRetryAndFallback(ai, {
       defaultModel: "gemini-3.5-flash",
       contents: [
@@ -816,7 +903,7 @@ app.post("/api/translate", async (req: Request, res: Response) => {
     return res.status(400).json({ error: "Missing text" });
   }
   try {
-    const ai = new GoogleGenAI({ apiKey: resolveGeminiKey(req) });
+    const ai = app.locals.createGemini(resolveGeminiKey(req));
     const geminiRes = await callGeminiWithRetryAndFallback(ai, {
       contents: [{ text: `Traduce al español el siguiente texto. Devuelve solo la traducción, sin comillas ni comentarios.\n\n${text}` }],
       config: { temperature: 0 }
@@ -837,12 +924,13 @@ app.put("/api/interviews/:id/metadata",(req: Request, res: Response) => {
   try {
     db.prepare(`
       UPDATE interviews 
-      SET name = ?, source = ?, country = ?, date = ?, cargo = ?, medio = ?, linea_editorial = ?
+      SET name = ?, source = ?, country = ?, pais = ?, date = ?, cargo = ?, medio = ?, linea_editorial = ?
       WHERE id = ?
     `).run(
-      name || interview.name,
+      typeof name === 'string' && name.trim() ? name.trim() : interview.name,
       source || interview.source,
       country || interview.country,
+      country || interview.pais,
       date || interview.date,
       cargo !== undefined ? cargo : interview.cargo,
       medio !== undefined ? medio : interview.medio,
@@ -852,24 +940,25 @@ app.put("/api/interviews/:id/metadata",(req: Request, res: Response) => {
     
     res.json({ success: true });
   } catch (err: any) {
+    if (err.message.includes('alias duplicado')) return res.status(409).json({ error: 'El alias ya está en uso en este proyecto.' });
     console.error("Metadata update error:", err);
     res.status(500).json({ error: "Failed to update metadata" });
   }
 });
+
+function removeOriginal(filename: string) {
+  if (!hasOriginal(filename)) return;
+  try { fs.unlinkSync(originalPath(filename)); }
+  catch { console.warn('No se pudo borrar un original de uploads. Revisa sus permisos.'); }
+}
 
 app.delete("/api/interviews/:id", (req: Request, res: Response) => {
   const interview: any = db.prepare('SELECT * FROM interviews WHERE id = ?').get(req.params.id);
   if (!interview) return res.status(404).json({ error: "Interview not found" });
 
   try {
-    // Delete file if exists
-    if (interview.file_path && fs.existsSync(interview.file_path)) {
-      fs.unlinkSync(interview.file_path);
-    }
-    
-    // Delete from DB (foreign keys will CASCADE delete quotes)
     db.prepare('DELETE FROM interviews WHERE id = ?').run(req.params.id);
-    
+    removeOriginal(interview.file_path);
     res.json({ success: true });
   } catch (err: any) {
     console.error("Delete error:", err);
@@ -912,18 +1001,13 @@ app.delete("/api/projects/:id", (req: Request, res: Response) => {
     return res.status(400).json({ error: "No se puede eliminar el proyecto predeterminado" });
   }
   try {
-    // Buscar y eliminar entrevistas asociadas al proyecto
-    const interviews = db.prepare('SELECT id, file_path FROM interviews WHERE project_id = ?').all(id) as any[];
-    for (const interview of interviews) {
-      if (interview.file_path && fs.existsSync(interview.file_path)) {
-        try {
-          fs.unlinkSync(interview.file_path);
-        } catch (e) {}
-      }
-      db.prepare('DELETE FROM interviews WHERE id = ?').run(interview.id);
-    }
-    // Eliminar el proyecto
-    db.prepare('DELETE FROM projects WHERE id = ?').run(id);
+    const originals = db.transaction(() => {
+      const rows = db.prepare('SELECT file_path FROM interviews WHERE project_id = ?').all(id) as { file_path: string }[];
+      db.prepare('DELETE FROM interviews WHERE project_id = ?').run(id);
+      db.prepare('DELETE FROM projects WHERE id = ?').run(id);
+      return rows;
+    }).immediate();
+    for (const row of originals) removeOriginal(row.file_path);
     res.json({ success: true });
   } catch (error: any) {
     console.error("Error deleting project:", error);
@@ -963,7 +1047,7 @@ app.get("/api/stats", (req, res) => {
     let it = 0;
     const uniqueCountries = new Set<string>();
     const mediaCounts: Record<string, number> = {};
-    const countryCounts: Record<string, number> = { 'España': 0, 'Italia': 0 };
+    const countryCounts: Record<string, number> = Object.create(null);
 
     allInterviews.forEach((i: any) => {
       // Idioma original
@@ -983,13 +1067,10 @@ app.get("/api/stats", (req, res) => {
       }
 
       // Países
-      const p = String(i.pais || i.country || '').trim().toLowerCase();
-      if (/^(ita|it$)/.test(p)) {
-        uniqueCountries.add('Italia');
-        countryCounts['Italia'] = (countryCounts['Italia'] || 0) + 1;
-      } else if (/^(esp|spa|es$)/.test(p)) {
-        uniqueCountries.add('España');
-        countryCounts['España'] = (countryCounts['España'] || 0) + 1;
+      const p = countryName(i.pais, i.country);
+      if (p) {
+        uniqueCountries.add(p);
+        countryCounts[p] = (countryCounts[p] || 0) + 1;
       }
 
       // Medios
@@ -1007,7 +1088,7 @@ app.get("/api/stats", (req, res) => {
     const women = (db.prepare("SELECT COUNT(*) as count FROM interviews WHERE sexo = 'Mujer' AND project_id = ?").get(projectId) as any).count;
 
     const topThemes = db.prepare(`
-      SELECT q.tema, COUNT(*) as count 
+      SELECT q.tema, COUNT(*) as count, COUNT(DISTINCT i.id) AS participants
       FROM quotes q
       JOIN interviews i ON q.interview_id = i.id
       WHERE i.project_id = ?
@@ -1044,10 +1125,11 @@ app.get("/api/stats", (req, res) => {
 
 // Vite middleware
 async function startServer() {
+  ensureUploads();
   initDb();
   
-  if (process.env.NODE_ENV !== "production") {
-    const httpServer = app.listen(PORT, "0.0.0.0", () => {
+  if (process.env.NODE_ENV !== "production" && !process.argv[1]?.endsWith("server.cjs")) {
+    const httpServer = app.listen(PORT, "127.0.0.1", () => {
       console.log(`Temalia running at http://localhost:${PORT}`);
     });
 
@@ -1068,12 +1150,12 @@ async function startServer() {
     }
   } else {
     const distPath = path.join(process.cwd(), "dist");
-    app.use(express.static(distPath));
+    app.use('/assets', express.static(path.join(distPath, 'assets')));
     app.get("*", (req, res) => {
       res.sendFile(path.join(distPath, "index.html"));
     });
     
-    app.listen(PORT, "0.0.0.0", () => {
+    app.listen(PORT, "127.0.0.1", () => {
       console.log(`Temalia running at http://localhost:${PORT}`);
     });
   }
@@ -1083,6 +1165,7 @@ process.on("unhandledRejection", (reason, promise) => {
   console.error("Unhandled Rejection at:", promise, "reason:", reason);
 });
 
-startServer().catch((err) => {
-  console.error("FAILED TO START SERVER:", err);
+if (process.env.NODE_ENV !== "test") startServer().catch((err) => {
+  console.error('Temalia no pudo iniciar. Comprueba los permisos, el espacio libre y la copia de seguridad antes de reintentar.', err);
+  process.exitCode = 1;
 });
