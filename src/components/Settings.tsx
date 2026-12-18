@@ -143,7 +143,7 @@ export default function Settings() {
       <footer className="border-t border-slate-200 pt-5 text-center text-sm text-slate-600">
         <p><strong className="text-slate-900">{author}</strong> · Autora intelectual y temática de Temalia</p>
         <p className="mt-1 text-xs">© 2026 {author} · <a
-          href="https://github.com/LeoJVillaC/Temalia/blob/main/LICENSE"
+          href="https://github.com/EsterMSanzo/Temalia/blob/main/LICENSE"
           target="_blank" rel="noopener noreferrer" className="text-indigo-700 underline"
         >Licencia MIT</a></p>
       </footer>

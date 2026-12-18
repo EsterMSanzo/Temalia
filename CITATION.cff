@@ -3,9 +3,9 @@ message: "Si utilizas Temalia en tu investigación, puedes citarla con estos dat
 type: software
 title: "Temalia"
 authors:
-  - family-names: "Martínez Sanzo"
+  - family-names: "Martínez-Sanzo"
     given-names: "Ester"
 version: "1.3.2"
 date-released: 2026-12-17
 license: MIT
-url: "https://github.com/LeoJVillaC/Temalia"
+url: "https://github.com/EsterMSanzo/Temalia"

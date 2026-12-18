@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <strong>Ester Martínez Sanzo</strong> · Autora de Temalia
+  <strong>Ester Martínez-Sanzo</strong> · Autora de Temalia
 </p>
 
 **Temalia** ayuda a analizar entrevistas cualitativas. Subes una entrevista (texto, PDF, Word o audio) y la IA te devuelve sus temas, las citas literales de cada tema, un resumen y el tono. Después puedes comparar entrevistas, filtrar por país, medio o cargo, y exportar todo a Word, Excel o PDF para tu tesis.
@@ -118,7 +118,7 @@ Pulsa el botón verde **`<> Code`** de esta página y después **Download ZIP**.
 <summary>¿Sabes usar Git?</summary>
 
 ```bash
-git clone https://github.com/LeoJVillaC/Temalia.git
+git clone https://github.com/EsterMSanzo/Temalia.git
 ```
 </details>
 
@@ -323,12 +323,12 @@ Variables opcionales en `.env.local` (mira `.env.example`): `TEMALIA_AI_BASES` p
 
 ## Cómo citar Temalia
 
-> Martínez Sanzo, E. (2026). *Temalia* (versión 1.3.2) [Software]. GitHub. <https://github.com/LeoJVillaC/Temalia>
+> Martínez-Sanzo, E. (2026). *Temalia* (versión 1.3.2) [Software]. GitHub. <https://github.com/EsterMSanzo/Temalia>
 
 Los datos de la cita están disponibles en [CITATION.cff](CITATION.cff).
 
 ## Licencia
 
-© 2026 Ester Martínez Sanzo.
+© 2026 Ester Martínez-Sanzo.
 
 Temalia se distribuye bajo la [licencia MIT](LICENSE). Conserva el aviso de copyright y el texto de la licencia al distribuir copias o partes sustanciales del software.
