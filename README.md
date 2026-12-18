@@ -9,6 +9,10 @@
   <img alt="Temalia 1.3.2" src="https://img.shields.io/badge/Temalia-1.3.2-22d3ee">
 </p>
 
+<p align="center">
+  <strong>Ester Martínez Sanzo</strong> · Autora intelectual y temática de Temalia
+</p>
+
 **Temalia** ayuda a analizar entrevistas cualitativas. Subes una entrevista (texto, PDF, Word o audio) y la IA te devuelve sus temas, las citas literales de cada tema, un resumen y el tono. Después puedes comparar entrevistas, filtrar por país, medio o cargo, y exportar todo a Word, Excel o PDF para tu tesis.
 
 La app funciona **en tu propio ordenador**. Cada investigador elige un modelo en su navegador. Puedes seguir con Gemini o usar OpenAI, Claude, DeepSeek, Mistral, OpenRouter, Ollama o una API compatible con OpenAI. La [guía de IA](docs/IA.md) explica cómo configurar el audio y comparar dos análisis de la misma entrevista.
@@ -33,6 +37,8 @@ La app funciona **en tu propio ordenador**. Cada investigador elige un modelo en
 - [Copias de seguridad](#copias-de-seguridad)
 - [Preguntas frecuentes](#preguntas-frecuentes)
 - [Para desarrolladores](#para-desarrolladores)
+- [Cómo citar Temalia](#cómo-citar-temalia)
+- [Licencia](#licencia)
 
 ---
 
@@ -315,6 +321,14 @@ Variables opcionales en `.env.local` (mira `.env.example`): `TEMALIA_AI_BASES` p
 
 ---
 
+## Cómo citar Temalia
+
+> Martínez Sanzo, E. (2026). *Temalia* (versión 1.3.2) [Software]. GitHub. <https://github.com/LeoJVillaC/Temalia>
+
+Los datos de la cita están disponibles en [CITATION.cff](CITATION.cff).
+
 ## Licencia
 
-[MIT](LICENSE): puedes usarla, modificarla y compartirla libremente, siempre que mantengas el aviso de autoría.
+© 2026 Ester Martínez Sanzo.
+
+Temalia se distribuye bajo la [licencia MIT](LICENSE). Conserva el aviso de copyright y el texto de la licencia al distribuir copias o partes sustanciales del software.
