@@ -1,4 +1,5 @@
 import AISettings from './AISettings';
+import { author } from '../../metadata.json';
 import React, { useState, useEffect } from 'react';
 import { ShieldCheck, Database, Check, Share2, Copy } from 'lucide-react';
 
@@ -140,8 +141,8 @@ export default function Settings() {
         </div>
       </div>
       <footer className="border-t border-slate-200 pt-5 text-center text-sm text-slate-600">
-        <p><strong className="text-slate-900">Ester Martínez Sanzo</strong> · Autora intelectual y temática de Temalia</p>
-        <p className="mt-1 text-xs">© 2026 Ester Martínez Sanzo · <a
+        <p><strong className="text-slate-900">{author}</strong> · Autora intelectual y temática de Temalia</p>
+        <p className="mt-1 text-xs">© 2026 {author} · <a
           href="https://github.com/LeoJVillaC/Temalia/blob/main/LICENSE"
           target="_blank" rel="noopener noreferrer" className="text-indigo-700 underline"
         >Licencia MIT</a></p>

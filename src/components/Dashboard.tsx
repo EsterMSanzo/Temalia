@@ -1,4 +1,5 @@
 import React from 'react';
+import { author } from '../../metadata.json';
 import { AppStats } from '../types';
 import { FileText, PieChart as PieChartIcon, Target, Users, BookOpen, Activity, CheckCircle2, Newspaper } from 'lucide-react';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, Cell, PieChart, Pie } from 'recharts';
@@ -95,12 +96,16 @@ export default function Dashboard({ stats }: DashboardProps) {
     <div className="space-y-8 animate-in fade-in duration-300">
       
       {/* HEADER OVERVIEW */}
-      <div className="flex items-center justify-between">
+      <header className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
         <div>
            <h2 className="text-2xl font-bold text-slate-800 tracking-tight">Resumen de Investigación</h2>
            <p className="text-slate-500 text-sm mt-1">Estado actual del trabajo de campo y análisis cualitativo.</p>
         </div>
-      </div>
+        <p className="shrink-0 md:text-right">
+          <span className="block text-xs font-medium text-slate-600">Autora de Temalia</span>
+          <strong className="text-base font-semibold text-indigo-700">{author}</strong>
+        </p>
+      </header>
 
       {/* METRICS ROW */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
