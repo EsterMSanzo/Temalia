@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <strong>Ester Martínez Sanzo</strong> · Autora intelectual y temática de Temalia
+  <strong>Ester Martínez Sanzo</strong> · Autora de Temalia
 </p>
 
 **Temalia** ayuda a analizar entrevistas cualitativas. Subes una entrevista (texto, PDF, Word o audio) y la IA te devuelve sus temas, las citas literales de cada tema, un resumen y el tono. Después puedes comparar entrevistas, filtrar por país, medio o cargo, y exportar todo a Word, Excel o PDF para tu tesis.
